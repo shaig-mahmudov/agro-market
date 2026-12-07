@@ -2,6 +2,7 @@ using System.Security.Claims;
 using AgroMarket.Api.Common;
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
+using AgroMarket.Api.Features.AntiFraud;
 using FluentValidation;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
@@ -27,6 +28,7 @@ public static class ConfirmReceipt
         Request request,
         ClaimsPrincipal principal,
         AppDbContext db,
+        IFraudDetectionService fraudService,
         CancellationToken cancellationToken)
     {
         var userId = principal.GetUserId();
@@ -87,6 +89,11 @@ public static class ConfirmReceipt
         }
 
         await db.SaveChangesAsync(cancellationToken);
+
+        if (!request.Approve)
+        {
+            await fraudService.EvaluateDisputeAsync(db, order, cancellationToken);
+        }
 
         return TypedResults.Ok(OrderMappings.ToOrderDto(order));
     }

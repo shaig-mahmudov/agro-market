@@ -48,3 +48,56 @@ public enum PaymentStatus
     Paid = 1,
     Disputed = 2
 }
+
+public enum ReviewModerationStatus
+{
+    Published = 0,
+    Flagged = 1,
+    Hidden = 2
+}
+
+public enum StockMovementType
+{
+    CheckoutReserve = 0,
+    OrderRejectRestore = 1,
+    OrderExpiryRestore = 2,
+    DeliveryVarianceAdjust = 3,
+    ManualAdjustment = 4,
+    AutoPause = 5,
+    AutoReactivate = 6,
+    ScheduledRestock = 7
+}
+
+public enum StockStatus
+{
+    InStock = 0,
+    LowStock = 1,
+    OutOfStock = 2,
+    AutoPaused = 3
+}
+
+public enum FraudAlertCategory
+{
+    Auth = 0,
+    Order = 1,
+    Review = 2,
+    Inventory = 3,
+    Delivery = 4,
+    Profile = 5
+}
+
+public enum FraudAlertSeverity
+{
+    Low = 0,
+    Medium = 1,
+    High = 2,
+    Critical = 3
+}
+
+public enum FraudAlertStatus
+{
+    Open = 0,
+    Investigating = 1,
+    Resolved = 2,
+    Dismissed = 3
+}

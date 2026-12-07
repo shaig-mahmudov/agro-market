@@ -22,6 +22,11 @@ public static class ProductEndpoints
             .WithName("GetProductById")
             .WithSummary("Get details and tiered pricing for a single produce listing");
 
+        group.MapGet("/{id:guid}/stock-movements", ListStockMovements.Handle)
+            .RequireAuthorization(AuthorizationPolicies.VerifiedUser)
+            .WithName("ListProductStockMovements")
+            .WithSummary("List automatic and manual stock movement audit history for a listing");
+
         group.MapPost("/images", ProductMappings.HandleUploadProductImage)
             .RequireAuthorization(AuthorizationPolicies.VerifiedUser)
             .DisableAntiforgery()

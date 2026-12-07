@@ -4,12 +4,15 @@ using AgroMarket.Api.Common;
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
 using AgroMarket.Api.Features.Admin;
+using AgroMarket.Api.Features.AntiFraud;
 using AgroMarket.Api.Features.Auth;
+using AgroMarket.Api.Features.Farmers;
 using AgroMarket.Api.Features.Logistics;
 using AgroMarket.Api.Features.Media;
 using AgroMarket.Api.Features.Orders;
 using AgroMarket.Api.Features.Products;
 using AgroMarket.Api.Features.Profiles;
+using AgroMarket.Api.Features.Ratings;
 using AgroMarket.Api.Infrastructure.Auth;
 using AgroMarket.Api.Infrastructure.Notifications;
 using AgroMarket.Api.Infrastructure.Storage;
@@ -118,10 +121,13 @@ builder.Services.Configure<SeedOptions>(builder.Configuration.GetSection(SeedOpt
 builder.Services.Configure<OtpOptions>(builder.Configuration.GetSection(OtpOptions.SectionName));
 builder.Services.Configure<TelegramOptions>(builder.Configuration.GetSection(TelegramOptions.SectionName));
 builder.Services.Configure<MarketplaceOptions>(builder.Configuration.GetSection(MarketplaceOptions.SectionName));
+builder.Services.Configure<AntiFraudOptions>(builder.Configuration.GetSection(AntiFraudOptions.SectionName));
 builder.Services.AddSingleton<IImageStorageService, DatabaseImageStorageService>();
+builder.Services.AddScoped<IFraudDetectionService, FraudDetectionService>();
 builder.Services.AddHttpClient<ITelegramNotifier, TelegramBotService>();
 builder.Services.AddHostedService<DatabaseSeedHostedService>();
 builder.Services.AddHostedService<OrderExpirationWorker>();
+builder.Services.AddHostedService<DailyRestockWorker>();
 
 var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
 if (string.IsNullOrWhiteSpace(jwtOptions.SigningKey) || jwtOptions.SigningKey.Length < 32)
@@ -210,6 +216,8 @@ api.MapAdminEndpoints();
 api.MapProfileEndpoints();
 api.MapMediaEndpoints();
 api.MapProductEndpoints();
+api.MapFarmerEndpoints();
+api.MapRatingEndpoints();
 api.MapOrderEndpoints();
 api.MapLogisticsEndpoints();
 

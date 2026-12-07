@@ -1,6 +1,7 @@
 using AgroMarket.Api.Common;
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
+using AgroMarket.Api.Features.AntiFraud;
 using AgroMarket.Api.Infrastructure.Auth;
 using AgroMarket.Api.Infrastructure.Notifications;
 using FluentValidation;
@@ -60,8 +61,10 @@ public static class VerifyOtp
 
     public static async Task<Results<Ok<Response>, ProblemHttpResult>> Handle(
         Request request,
+        HttpContext httpContext,
         AppDbContext db,
         JwtTokenService tokenService,
+        IFraudDetectionService fraudService,
         IOptions<OtpOptions> otpOptions,
         IOptions<AuthBootstrapOptions> bootstrapOptions,
         CancellationToken cancellationToken)
@@ -69,6 +72,7 @@ public static class VerifyOtp
         var opts = otpOptions.Value;
         var normalizedPhone = PhoneNumberNormalizer.Normalize(request.PhoneNumber);
         var now = DateTimeOffset.UtcNow;
+        var ipAddress = httpContext.Connection.RemoteIpAddress?.ToString();
 
         var challenge = await db.OtpChallenges
             .Where(o => o.PhoneNumber == normalizedPhone && o.ConsumedAt == null)
@@ -98,11 +102,17 @@ public static class VerifyOtp
         if (!string.Equals(challenge.CodeHash, expectedHash, StringComparison.Ordinal))
         {
             challenge.AttemptCount += 1;
-            if (challenge.AttemptCount >= opts.MaxAttempts)
+            var lockedOut = challenge.AttemptCount >= opts.MaxAttempts;
+            if (lockedOut)
             {
                 challenge.ConsumedAt = now;
             }
             await db.SaveChangesAsync(cancellationToken);
+
+            if (lockedOut)
+            {
+                await fraudService.EvaluateOtpLockoutAsync(db, normalizedPhone, ipAddress, cancellationToken);
+            }
 
             return TypedResults.Problem(
                 title: "Invalid OTP",
@@ -114,6 +124,17 @@ public static class VerifyOtp
 
         var user = await db.Users
             .FirstOrDefaultAsync(u => u.PhoneNumber == normalizedPhone, cancellationToken);
+
+        if (user is not null && user.IsSuspended)
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return TypedResults.Problem(
+                title: "Account suspended",
+                detail: string.IsNullOrWhiteSpace(user.SuspendedReason)
+                    ? "Your account has been suspended. Please contact AgroMarket support."
+                    : $"Your account has been suspended: {user.SuspendedReason}",
+                statusCode: StatusCodes.Status403Forbidden);
+        }
 
         var isNewUser = user is null;
         if (user is null)

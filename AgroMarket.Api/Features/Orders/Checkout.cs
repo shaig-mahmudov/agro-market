@@ -2,6 +2,7 @@ using System.Security.Claims;
 using AgroMarket.Api.Common;
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
+using AgroMarket.Api.Features.AntiFraud;
 using AgroMarket.Api.Features.Products;
 using AgroMarket.Api.Infrastructure.Notifications;
 using FluentValidation;
@@ -46,14 +47,17 @@ public static class Checkout
 
     public static async Task<Results<Created<CheckoutGroupDto>, ProblemHttpResult>> Handle(
         Request request,
+        HttpContext httpContext,
         ClaimsPrincipal principal,
         AppDbContext db,
         IOptions<MarketplaceOptions> options,
         ITelegramNotifier telegramNotifier,
+        IFraudDetectionService fraudService,
         CancellationToken cancellationToken)
     {
         var userId = principal.GetUserId();
-        return await ExecuteCheckoutAsync(userId, request, db, options.Value, cancellationToken, telegramNotifier);
+        var ipAddress = httpContext.Connection.RemoteIpAddress?.ToString();
+        return await ExecuteCheckoutAsync(userId, request, db, options.Value, cancellationToken, telegramNotifier, fraudService, ipAddress);
     }
 
     public static async Task<Results<Created<CheckoutGroupDto>, ProblemHttpResult>> ExecuteCheckoutAsync(
@@ -62,7 +66,9 @@ public static class Checkout
         AppDbContext db,
         MarketplaceOptions opts,
         CancellationToken cancellationToken,
-        ITelegramNotifier? telegramNotifier = null)
+        ITelegramNotifier? telegramNotifier = null,
+        IFraudDetectionService? fraudService = null,
+        string? ipAddress = null)
     {
         var restaurant = await db.Users
             .AsNoTracking()
@@ -164,6 +170,34 @@ public static class Checkout
             .GroupBy(line => products[line.ProductId].FarmerId)
             .ToList();
 
+        if (fraudService is not null)
+        {
+            var distinctFarmers = products.Values.Select(p => p.Farmer).DistinctBy(f => f.Id).ToList();
+            var preEstimatedTotal = mergedItems.Sum(line =>
+            {
+                var p = products[line.ProductId];
+                var u = ProductMappings.CalculateUnitPrice(p.BasePricePerKg, p.PriceTiers, line.WeightKg);
+                return decimal.Round(u * line.WeightKg, 2);
+            });
+
+            var fraudDecision = await fraudService.ValidateCheckoutAsync(
+                db,
+                restaurant,
+                distinctFarmers,
+                preEstimatedTotal,
+                ipAddress,
+                cancellationToken);
+
+            if (fraudDecision.IsBlocked)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TypedResults.Problem(
+                    title: fraudDecision.Title ?? "Blocked by anti-fraud policy",
+                    detail: fraudDecision.Detail,
+                    statusCode: fraudDecision.StatusCode);
+            }
+        }
+
         var totalDeliveryFee = request.FulfillmentType == FulfillmentType.BuyerPickup
             ? 0m
             : decimal.Round(opts.DefaultDeliveryFee, 2);
@@ -183,6 +217,7 @@ public static class Checkout
 
         var orderExpiresAt = now.AddMinutes(opts.OrderConfirmExpiryMinutes);
         var perFarmerDeliveryFees = SplitEvenly(totalDeliveryFee, farmerLines.Count);
+        var lowStockAlerts = new List<StockAlertInfo>();
 
         for (var idx = 0; idx < farmerLines.Count; idx++)
         {
@@ -199,8 +234,19 @@ public static class Checkout
                     product.PriceTiers,
                     line.WeightKg);
 
-                product.AvailableStockKg = decimal.Round(product.AvailableStockKg - line.WeightKg, 2);
-                product.UpdatedAt = now;
+                var stockAlert = StockControlService.ApplyStockChange(
+                    db,
+                    product,
+                    product.AvailableStockKg - line.WeightKg,
+                    StockMovementType.CheckoutReserve,
+                    orderId: orderId,
+                    actorUserId: restaurantId,
+                    reason: $"Reserved for order #{orderId.ToString()[..8]}",
+                    now: now);
+                if (stockAlert is not null)
+                {
+                    lowStockAlerts.Add(stockAlert);
+                }
 
                 var lineAmount = decimal.Round(unitPrice * line.WeightKg, 2);
                 estimatedProduceTotal += lineAmount;
@@ -282,6 +328,14 @@ public static class Checkout
                     await telegramNotifier.NotifyFarmerNewOrderAsync(order, chatId, restaurantName, cancellationToken);
                 }
             }
+
+            await StockControlService.NotifyLowStockAlertsAsync(telegramNotifier, lowStockAlerts, cancellationToken);
+        }
+
+        if (fraudService is not null)
+        {
+            var checkoutTotal = checkoutGroup.Orders.Sum(o => o.EstimatedTotalAmount);
+            await fraudService.EvaluatePostCheckoutAsync(db, restaurantId, checkoutGroup.Id, checkoutTotal, cancellationToken);
         }
 
         var dto = OrderMappings.ToCheckoutGroupDto(checkoutGroup);

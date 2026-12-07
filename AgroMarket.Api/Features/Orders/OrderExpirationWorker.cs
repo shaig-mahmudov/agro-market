@@ -1,5 +1,6 @@
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
+using AgroMarket.Api.Features.Products;
 using AgroMarket.Api.Infrastructure.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -88,8 +89,15 @@ public sealed class OrderExpirationWorker(
                 {
                     if (products.TryGetValue(item.ProductId, out var product))
                     {
-                        product.AvailableStockKg = decimal.Round(product.AvailableStockKg + item.EstimatedWeightKg, 2);
-                        product.UpdatedAt = now;
+                        StockControlService.ApplyStockChange(
+                            db,
+                            product,
+                            product.AvailableStockKg + item.EstimatedWeightKg,
+                            StockMovementType.OrderExpiryRestore,
+                            orderId: order.Id,
+                            actorUserId: null,
+                            reason: $"Released after pending order #{order.Id.ToString()[..8]} expired",
+                            now: now);
                     }
                 }
 

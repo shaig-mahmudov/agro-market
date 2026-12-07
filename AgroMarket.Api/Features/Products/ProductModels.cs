@@ -22,7 +22,14 @@ public sealed record FarmerSummaryDto(
     Guid Id,
     string FullName,
     string? BusinessName,
-    string? Region);
+    string? Region,
+    decimal AverageRating = 0m,
+    int ReviewCount = 0,
+    int? ApproxDeliveryHoursMin = null,
+    int? ApproxDeliveryHoursMax = null,
+    bool IsHighlighted = false,
+    string? HighlightBadge = null,
+    bool IsTopRated = false);
 
 public sealed record ProductDto(
     Guid Id,
@@ -39,10 +46,41 @@ public sealed record ProductDto(
     DateTimeOffset UpdatedAt,
     uint RowVersion,
     IReadOnlyList<PriceTierDto> PriceTiers,
-    FarmerSummaryDto? Farmer = null);
+    FarmerSummaryDto? Farmer = null,
+    StockStatus StockStatus = StockStatus.InStock,
+    decimal? LowStockThresholdKg = null,
+    bool AutoPauseWhenOutOfStock = true,
+    bool IsAutoPaused = false,
+    decimal? DailyAutoRestockKg = null,
+    bool IsHighlighted = false);
 
 public static class ProductMappings
 {
+    public static bool IsFarmerHighlightedActive(BusinessProfile? bp, DateTimeOffset now)
+        => bp is not null && bp.IsHighlighted && (bp.HighlightedUntil is null || bp.HighlightedUntil > now);
+
+    public static bool IsFarmerTopRated(BusinessProfile? bp, bool isSuspended = false)
+        => bp is not null && !isSuspended && bp.AverageRating >= 4.5m && bp.ReviewCount >= 3;
+
+    public static FarmerSummaryDto ToFarmerSummary(User farmer, DateTimeOffset? now = null)
+    {
+        var ts = now ?? DateTimeOffset.UtcNow;
+        var bp = farmer.BusinessProfile;
+        var highlighted = IsFarmerHighlightedActive(bp, ts);
+        return new FarmerSummaryDto(
+            farmer.Id,
+            farmer.FullName,
+            bp?.BusinessName,
+            bp?.Region,
+            bp?.AverageRating ?? 0m,
+            bp?.ReviewCount ?? 0,
+            bp?.ApproxDeliveryHoursMin,
+            bp?.ApproxDeliveryHoursMax,
+            highlighted,
+            highlighted ? bp?.HighlightBadge : null,
+            IsFarmerTopRated(bp, farmer.IsSuspended));
+    }
+
     public static ProductMetadata ToEntity(ProductMetadataDto? dto)
         => dto is null
             ? new ProductMetadata()
@@ -78,7 +116,13 @@ public static class ProductMappings
             .OrderBy(t => t.MinQuantityKg)
             .Select(t => new PriceTierDto(t.Id, t.MinQuantityKg, t.PricePerKg))
             .ToList(),
-        farmer);
+        farmer,
+        StockControlService.ComputeStockStatus(product),
+        product.LowStockThresholdKg,
+        product.AutoPauseWhenOutOfStock,
+        product.IsAutoPaused,
+        product.DailyAutoRestockKg,
+        product.IsHighlighted);
 
     public static decimal CalculateUnitPrice(decimal basePricePerKg, IEnumerable<PriceTier> tiers, decimal quantityKg)
     {

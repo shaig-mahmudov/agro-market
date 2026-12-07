@@ -2,6 +2,7 @@ using System.Security.Claims;
 using AgroMarket.Api.Common;
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
+using AgroMarket.Api.Features.AntiFraud;
 using AgroMarket.Api.Features.Products;
 using AgroMarket.Api.Infrastructure.Notifications;
 using AgroMarket.Api.Infrastructure.Storage;
@@ -97,6 +98,7 @@ public static class ReconcileDelivery
         AppDbContext db,
         IOptions<MarketplaceOptions> options,
         ITelegramNotifier telegramNotifier,
+        IFraudDetectionService fraudService,
         CancellationToken cancellationToken)
     {
         var userId = principal.GetUserId();
@@ -161,12 +163,14 @@ public static class ReconcileDelivery
 
         var productIds = order.Items.Select(i => i.ProductId).Distinct().ToList();
         var products = await db.Products
+            .Include(p => p.Farmer)
             .Where(p => productIds.Contains(p.Id))
             .ToDictionaryAsync(p => p.Id, cancellationToken);
 
         var now = DateTimeOffset.UtcNow;
         var needsBuyerApproval = false;
         decimal reconciledProduceTotal = 0m;
+        var lowStockAlerts = new List<StockAlertInfo>();
 
         foreach (var item in order.Items)
         {
@@ -180,8 +184,15 @@ public static class ReconcileDelivery
                 if (varianceKg < 0m)
                 {
                     // Return unfulfilled estimated weight back to farmer inventory.
-                    product.AvailableStockKg = decimal.Round(product.AvailableStockKg + (-varianceKg), 2);
-                    product.UpdatedAt = now;
+                    StockControlService.ApplyStockChange(
+                        db,
+                        product,
+                        product.AvailableStockKg + (-varianceKg),
+                        StockMovementType.DeliveryVarianceAdjust,
+                        orderId: order.Id,
+                        actorUserId: userId,
+                        reason: $"Returned unfulfilled weight ({-varianceKg:F2} kg) on order #{order.Id.ToString()[..8]}",
+                        now: now);
                 }
                 else if (varianceKg > 0m)
                 {
@@ -194,8 +205,19 @@ public static class ReconcileDelivery
                             statusCode: StatusCodes.Status409Conflict);
                     }
 
-                    product.AvailableStockKg = decimal.Round(product.AvailableStockKg - varianceKg, 2);
-                    product.UpdatedAt = now;
+                    var alert = StockControlService.ApplyStockChange(
+                        db,
+                        product,
+                        product.AvailableStockKg - varianceKg,
+                        StockMovementType.DeliveryVarianceAdjust,
+                        orderId: order.Id,
+                        actorUserId: userId,
+                        reason: $"Deducted over-delivery variance ({varianceKg:F2} kg) on order #{order.Id.ToString()[..8]}",
+                        now: now);
+                    if (alert is not null)
+                    {
+                        lowStockAlerts.Add(alert);
+                    }
                 }
             }
 
@@ -260,6 +282,9 @@ public static class ReconcileDelivery
                 summary,
                 cancellationToken);
         }
+
+        await StockControlService.NotifyLowStockAlertsAsync(telegramNotifier, lowStockAlerts, cancellationToken);
+        await fraudService.EvaluateReconciliationAsync(db, order, needsBuyerApproval, cancellationToken);
 
         return TypedResults.Ok(OrderMappings.ToOrderDto(order));
     }

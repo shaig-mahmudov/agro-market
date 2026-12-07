@@ -2,6 +2,7 @@ using System.Security.Claims;
 using AgroMarket.Api.Common;
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
+using AgroMarket.Api.Features.AntiFraud;
 using FluentValidation;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +19,10 @@ public static class UpsertBusinessProfile
         decimal? Latitude = null,
         decimal? Longitude = null,
         string? PreferredDeliveryWindow = null,
-        string? TaxId = null);
+        string? TaxId = null,
+        int? ApproxDeliveryHoursMin = null,
+        int? ApproxDeliveryHoursMax = null,
+        string[]? SupportedFulfillmentTypes = null);
 
     public sealed record Response(
         Guid UserId,
@@ -36,7 +40,14 @@ public static class UpsertBusinessProfile
         decimal? Latitude,
         decimal? Longitude,
         string? PreferredDeliveryWindow,
-        string? TaxId);
+        string? TaxId,
+        int? ApproxDeliveryHoursMin = null,
+        int? ApproxDeliveryHoursMax = null,
+        string[]? SupportedFulfillmentTypes = null,
+        decimal AverageRating = 0m,
+        int ReviewCount = 0,
+        bool IsHighlighted = false,
+        string? HighlightBadge = null);
 
     public sealed class Validator : AbstractValidator<Request>
     {
@@ -70,6 +81,19 @@ public static class UpsertBusinessProfile
 
             RuleFor(x => x.TaxId)
                 .MaximumLength(64);
+
+            RuleFor(x => x.ApproxDeliveryHoursMin)
+                .InclusiveBetween(1, 168)
+                .When(x => x.ApproxDeliveryHoursMin.HasValue);
+
+            RuleFor(x => x.ApproxDeliveryHoursMax)
+                .InclusiveBetween(1, 168)
+                .When(x => x.ApproxDeliveryHoursMax.HasValue);
+
+            RuleFor(x => x.ApproxDeliveryHoursMax)
+                .GreaterThanOrEqualTo(x => x.ApproxDeliveryHoursMin!.Value)
+                .When(x => x.ApproxDeliveryHoursMin.HasValue && x.ApproxDeliveryHoursMax.HasValue)
+                .WithMessage("ApproxDeliveryHoursMax must be greater than or equal to ApproxDeliveryHoursMin.");
         }
     }
 
@@ -98,6 +122,7 @@ public static class UpsertBusinessProfile
         Request request,
         ClaimsPrincipal principal,
         AppDbContext db,
+        IFraudDetectionService fraudService,
         CancellationToken cancellationToken)
     {
         var userId = principal.GetUserId();
@@ -133,8 +158,26 @@ public static class UpsertBusinessProfile
         user.BusinessProfile.Longitude = request.Longitude;
         user.BusinessProfile.PreferredDeliveryWindow = request.PreferredDeliveryWindow?.Trim();
         user.BusinessProfile.TaxId = request.TaxId?.Trim();
+        if (request.ApproxDeliveryHoursMin.HasValue)
+        {
+            user.BusinessProfile.ApproxDeliveryHoursMin = request.ApproxDeliveryHoursMin;
+        }
+        if (request.ApproxDeliveryHoursMax.HasValue)
+        {
+            user.BusinessProfile.ApproxDeliveryHoursMax = request.ApproxDeliveryHoursMax;
+        }
+        if (request.SupportedFulfillmentTypes is not null)
+        {
+            var validFulfillments = Enum.GetNames<FulfillmentType>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            user.BusinessProfile.SupportedFulfillmentTypes = request.SupportedFulfillmentTypes
+                .Where(f => validFulfillments.Contains(f))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
 
         await db.SaveChangesAsync(cancellationToken);
+
+        await fraudService.EvaluateProfileTaxIdAsync(db, user.Id, user.BusinessProfile.TaxId, cancellationToken);
 
         return TypedResults.Ok(ToResponse(user));
     }
@@ -155,5 +198,13 @@ public static class UpsertBusinessProfile
                 user.BusinessProfile.Latitude,
                 user.BusinessProfile.Longitude,
                 user.BusinessProfile.PreferredDeliveryWindow,
-                user.BusinessProfile.TaxId));
+                user.BusinessProfile.TaxId,
+                user.BusinessProfile.ApproxDeliveryHoursMin,
+                user.BusinessProfile.ApproxDeliveryHoursMax,
+                user.BusinessProfile.SupportedFulfillmentTypes,
+                user.BusinessProfile.AverageRating,
+                user.BusinessProfile.ReviewCount,
+                user.BusinessProfile.IsHighlighted &&
+                    (user.BusinessProfile.HighlightedUntil == null || user.BusinessProfile.HighlightedUntil > DateTimeOffset.UtcNow),
+                user.BusinessProfile.HighlightBadge));
 }

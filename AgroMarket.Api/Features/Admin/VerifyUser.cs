@@ -22,7 +22,35 @@ public static class VerifyUser
         long? TelegramChatId,
         DateTimeOffset CreatedAt,
         string? BusinessName,
-        string? Region);
+        string? Region,
+        bool IsSuspended = false,
+        string? SuspendedReason = null,
+        int TrustScore = 100,
+        bool IsHighlighted = false,
+        string? HighlightBadge = null,
+        int HighlightPriority = 0,
+        decimal AverageRating = 0m,
+        int ReviewCount = 0);
+
+    public static AdminUserItem ToAdminUserItem(User u) => new(
+        u.Id,
+        u.PhoneNumber,
+        u.FullName,
+        u.Role,
+        u.IsVerified,
+        u.TelegramChatId,
+        u.CreatedAt,
+        u.BusinessProfile?.BusinessName,
+        u.BusinessProfile?.Region,
+        u.IsSuspended,
+        u.SuspendedReason,
+        u.TrustScore,
+        u.BusinessProfile != null && u.BusinessProfile.IsHighlighted &&
+            (u.BusinessProfile.HighlightedUntil == null || u.BusinessProfile.HighlightedUntil > DateTimeOffset.UtcNow),
+        u.BusinessProfile?.HighlightBadge,
+        u.BusinessProfile?.HighlightPriority ?? 0,
+        u.BusinessProfile?.AverageRating ?? 0m,
+        u.BusinessProfile?.ReviewCount ?? 0);
 
     public sealed class Validator : AbstractValidator<Request>
     {
@@ -68,22 +96,15 @@ public static class VerifyUser
 
         var totalCount = await query.CountAsync(cancellationToken);
 
-        var items = await query
+        var users = await query
             .OrderBy(u => u.IsVerified)
             .ThenByDescending(u => u.CreatedAt)
             .Skip((normalizedPage - 1) * normalizedSize)
             .Take(normalizedSize)
-            .Select(u => new AdminUserItem(
-                u.Id,
-                u.PhoneNumber,
-                u.FullName,
-                u.Role,
-                u.IsVerified,
-                u.TelegramChatId,
-                u.CreatedAt,
-                u.BusinessProfile != null ? u.BusinessProfile.BusinessName : null,
-                u.BusinessProfile != null ? u.BusinessProfile.Region : null))
+            .Include(u => u.BusinessProfile)
             .ToListAsync(cancellationToken);
+
+        var items = users.Select(ToAdminUserItem).ToList();
 
         return TypedResults.Ok(PagedResult<AdminUserItem>.Create(items, normalizedPage, normalizedSize, totalCount));
     }
@@ -127,15 +148,6 @@ public static class VerifyUser
 
         await db.SaveChangesAsync(cancellationToken);
 
-        return TypedResults.Ok(new AdminUserItem(
-            user.Id,
-            user.PhoneNumber,
-            user.FullName,
-            user.Role,
-            user.IsVerified,
-            user.TelegramChatId,
-            user.CreatedAt,
-            user.BusinessProfile?.BusinessName,
-            user.BusinessProfile?.Region));
+        return TypedResults.Ok(ToAdminUserItem(user));
     }
 }

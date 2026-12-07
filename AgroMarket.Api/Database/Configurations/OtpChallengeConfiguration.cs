@@ -20,6 +20,10 @@ public sealed class OtpChallengeConfiguration : IEntityTypeConfiguration<OtpChal
             .IsRequired()
             .HasMaxLength(128);
 
+        builder.Property(o => o.RequestIpAddress)
+            .HasMaxLength(64);
+
         builder.HasIndex(o => new { o.PhoneNumber, o.CreatedAt });
+        builder.HasIndex(o => new { o.RequestIpAddress, o.CreatedAt });
     }
 }

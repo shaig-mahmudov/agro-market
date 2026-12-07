@@ -26,5 +26,6 @@ public sealed class Order
     public User Restaurant { get; set; } = null!;
     public User Farmer { get; set; } = null!;
     public DeliveryRun? DeliveryRun { get; set; }
+    public FarmerReview? Review { get; set; }
     public ICollection<OrderItem> Items { get; set; } = [];
 }

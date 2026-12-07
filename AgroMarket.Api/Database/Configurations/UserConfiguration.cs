@@ -35,6 +35,17 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.IsVerified)
             .IsRequired();
 
+        builder.Property(u => u.IsSuspended)
+            .HasDefaultValue(false)
+            .IsRequired();
+
+        builder.Property(u => u.SuspendedReason)
+            .HasMaxLength(400);
+
+        builder.Property(u => u.TrustScore)
+            .HasDefaultValue(100)
+            .IsRequired();
+
         builder.Property(u => u.CreatedAt)
             .IsRequired();
     }
@@ -95,6 +106,24 @@ public sealed class BusinessProfileConfiguration : IEntityTypeConfiguration<Busi
 
         builder.Property(bp => bp.TaxId)
             .HasMaxLength(64);
+
+        builder.Property(bp => bp.SupportedFulfillmentTypes)
+            .HasColumnType("text[]");
+
+        builder.Property(bp => bp.HighlightBadge)
+            .HasMaxLength(80);
+
+        builder.Property(bp => bp.AverageRating).HasPrecision(3, 2);
+        builder.Property(bp => bp.AvgQualityRating).HasPrecision(3, 2);
+        builder.Property(bp => bp.AvgAccuracyRating).HasPrecision(3, 2);
+        builder.Property(bp => bp.AvgPackagingRating).HasPrecision(3, 2);
+        builder.Property(bp => bp.AvgDeliveryRating).HasPrecision(3, 2);
+        builder.Property(bp => bp.AvgCommunicationRating).HasPrecision(3, 2);
+        builder.Property(bp => bp.AvgValueRating).HasPrecision(3, 2);
+
+        builder.HasIndex(bp => new { bp.IsHighlighted, bp.HighlightPriority });
+        builder.HasIndex(bp => bp.AverageRating);
+        builder.HasIndex(bp => bp.ApproxDeliveryHoursMax);
 
         builder.HasOne(bp => bp.User)
             .WithOne(u => u.BusinessProfile)

@@ -699,6 +699,84 @@ public static class DatabaseSeeder
             await db.SaveChangesAsync(cancellationToken);
         }
 
+        // 4. Seed realistic delivery times, highlight status, and initial sample rating for dev/demo discovery
+        var profilesDirty = false;
+        if (farmerZira.BusinessProfile is { } ziraProfile)
+        {
+            if (ziraProfile.ApproxDeliveryHoursMin is null)
+            {
+                ziraProfile.ApproxDeliveryHoursMin = 6;
+                ziraProfile.ApproxDeliveryHoursMax = 12;
+                ziraProfile.SupportedFulfillmentTypes = ["PlatformCourier", "FarmerDelivery", "BuyerPickup"];
+                ziraProfile.IsHighlighted = true;
+                ziraProfile.HighlightBadge = "Featured Farm";
+                ziraProfile.HighlightPriority = 100;
+                profilesDirty = true;
+            }
+        }
+        if (farmerGuba.BusinessProfile is { } gubaProfile)
+        {
+            if (gubaProfile.ApproxDeliveryHoursMin is null)
+            {
+                gubaProfile.ApproxDeliveryHoursMin = 12;
+                gubaProfile.ApproxDeliveryHoursMax = 24;
+                gubaProfile.SupportedFulfillmentTypes = ["PlatformCourier", "FarmerDelivery"];
+                gubaProfile.IsHighlighted = true;
+                gubaProfile.HighlightBadge = "Top Highland Harvest";
+                gubaProfile.HighlightPriority = 80;
+                profilesDirty = true;
+            }
+        }
+        if (farmerLankaran.BusinessProfile is { } lankaranProfile)
+        {
+            if (lankaranProfile.ApproxDeliveryHoursMin is null)
+            {
+                lankaranProfile.ApproxDeliveryHoursMin = 18;
+                lankaranProfile.ApproxDeliveryHoursMax = 36;
+                lankaranProfile.SupportedFulfillmentTypes = ["PlatformCourier"];
+                profilesDirty = true;
+            }
+        }
+
+        var ziraTomato = await db.Products.FirstOrDefaultAsync(p => p.Id == ProductZiraPinkTomatoId, cancellationToken);
+        if (ziraTomato is not null && !ziraTomato.IsHighlighted)
+        {
+            ziraTomato.IsHighlighted = true;
+            ziraTomato.HighlightPriority = 100;
+            profilesDirty = true;
+        }
+
+        var hasZiraSeedReview = await db.FarmerReviews.AnyAsync(r => r.OrderId == OrderDeliveredPaidId, cancellationToken);
+        if (!hasZiraSeedReview && await db.Orders.AnyAsync(o => o.Id == OrderDeliveredPaidId, cancellationToken))
+        {
+            db.FarmerReviews.Add(new FarmerReview
+            {
+                Id = Guid.Parse("70000000-0000-0000-0000-000000000001"),
+                OrderId = OrderDeliveredPaidId,
+                FarmerId = farmerZira.Id,
+                RestaurantId = restCaspian.Id,
+                QualityRating = 5,
+                AccuracyRating = 5,
+                PackagingRating = 5,
+                DeliveryRating = 5,
+                CommunicationRating = 5,
+                ValueRating = 4,
+                OverallRating = 4.83m,
+                Comment = "Dawn-harvested tomatoes arrived crisp and uniform in weight. Excellent crate packaging for kitchen prep.",
+                ModerationStatus = ReviewModerationStatus.Published,
+                CreatedAt = now.AddHours(-18),
+                UpdatedAt = now.AddHours(-18)
+            });
+            profilesDirty = true;
+        }
+
+        if (profilesDirty)
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            await Features.Ratings.RatingMappings.RecalculateFarmerAggregatesAsync(db, farmerZira.Id, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
         logger.LogInformation(
             "Database seed completed: {UsersCreated} users, {ProfilesCreated} profiles, {ProductsCreated} products, {OrdersCreated} orders, {RunsCreated} delivery runs.",
             usersCreated,

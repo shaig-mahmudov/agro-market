@@ -32,6 +32,28 @@ public sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
         builder.Property(p => p.BasePricePerKg)
             .HasPrecision(12, 2);
 
+        builder.Property(p => p.LowStockThresholdKg)
+            .HasPrecision(12, 2);
+
+        builder.Property(p => p.DailyAutoRestockKg)
+            .HasPrecision(12, 2);
+
+        builder.Property(p => p.AutoPauseWhenOutOfStock)
+            .HasDefaultValue(true)
+            .IsRequired();
+
+        builder.Property(p => p.IsAutoPaused)
+            .HasDefaultValue(false)
+            .IsRequired();
+
+        builder.Property(p => p.IsHighlighted)
+            .HasDefaultValue(false)
+            .IsRequired();
+
+        builder.Property(p => p.HighlightPriority)
+            .HasDefaultValue(0)
+            .IsRequired();
+
         builder.OwnsOne(p => p.Metadata, meta =>
         {
             meta.ToJson();

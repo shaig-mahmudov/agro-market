@@ -2,6 +2,7 @@ using System.Security.Claims;
 using AgroMarket.Api.Common;
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
+using AgroMarket.Api.Features.AntiFraud;
 using FluentValidation;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
@@ -19,7 +20,10 @@ public static class CreateProduct
         decimal BasePricePerKg,
         ProductMetadataDto? Metadata = null,
         string[]? ImageUrls = null,
-        IReadOnlyList<PriceTierInput>? PriceTiers = null);
+        IReadOnlyList<PriceTierInput>? PriceTiers = null,
+        decimal? LowStockThresholdKg = null,
+        bool? AutoPauseWhenOutOfStock = null,
+        decimal? DailyAutoRestockKg = null);
 
     public sealed class Validator : AbstractValidator<Request>
     {
@@ -31,6 +35,8 @@ public static class CreateProduct
             RuleFor(x => x.AvailableStockKg).GreaterThanOrEqualTo(0);
             RuleFor(x => x.MinOrderKg).GreaterThan(0);
             RuleFor(x => x.BasePricePerKg).GreaterThan(0);
+            RuleFor(x => x.LowStockThresholdKg).GreaterThanOrEqualTo(0).When(x => x.LowStockThresholdKg.HasValue);
+            RuleFor(x => x.DailyAutoRestockKg).GreaterThan(0).When(x => x.DailyAutoRestockKg.HasValue);
 
             RuleFor(x => x.ImageUrls)
                 .Must(urls => urls is null || urls.Length <= 8)
@@ -52,6 +58,7 @@ public static class CreateProduct
         Request request,
         ClaimsPrincipal principal,
         AppDbContext db,
+        IFraudDetectionService fraudService,
         CancellationToken cancellationToken)
     {
         var farmerId = principal.GetUserId();
@@ -68,8 +75,20 @@ public static class CreateProduct
                 statusCode: StatusCodes.Status403Forbidden);
         }
 
+        if (farmer.IsSuspended)
+        {
+            return TypedResults.Problem(
+                title: "Account suspended",
+                detail: "Your account is currently suspended and cannot publish listings.",
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
         var now = DateTimeOffset.UtcNow;
         var productId = Guid.NewGuid();
+        var autoPause = request.AutoPauseWhenOutOfStock ?? true;
+        var initialStock = decimal.Round(request.AvailableStockKg, 2);
+        var minOrder = decimal.Round(request.MinOrderKg, 2);
+        var shouldAutoPause = autoPause && initialStock < minOrder;
 
         var product = new Product
         {
@@ -78,13 +97,17 @@ public static class CreateProduct
             Category = request.Category.Trim(),
             Title = request.Title.Trim(),
             Description = request.Description?.Trim(),
-            AvailableStockKg = decimal.Round(request.AvailableStockKg, 2),
-            MinOrderKg = decimal.Round(request.MinOrderKg, 2),
+            AvailableStockKg = initialStock,
+            MinOrderKg = minOrder,
             BasePricePerKg = decimal.Round(request.BasePricePerKg, 2),
             Metadata = ProductMappings.ToEntity(request.Metadata),
             ImageUrls = request.ImageUrls?.Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()).ToArray() ?? [],
-            IsActive = true,
+            IsActive = !shouldAutoPause,
             IsDeleted = false,
+            LowStockThresholdKg = request.LowStockThresholdKg.HasValue ? decimal.Round(request.LowStockThresholdKg.Value, 2) : null,
+            AutoPauseWhenOutOfStock = autoPause,
+            IsAutoPaused = shouldAutoPause,
+            DailyAutoRestockKg = request.DailyAutoRestockKg.HasValue ? decimal.Round(request.DailyAutoRestockKg.Value, 2) : null,
             UpdatedAt = now,
             PriceTiers = request.PriceTiers?
                 .Select(t => new PriceTier
@@ -98,14 +121,26 @@ public static class CreateProduct
         };
 
         db.Products.Add(product);
+        if (initialStock > 0)
+        {
+            db.StockMovements.Add(new StockMovement
+            {
+                Id = Guid.NewGuid(),
+                ProductId = productId,
+                ActorUserId = farmerId,
+                MovementType = StockMovementType.ManualAdjustment,
+                DeltaKg = initialStock,
+                BalanceBeforeKg = 0m,
+                BalanceAfterKg = initialStock,
+                Reason = "Initial listing stock.",
+                CreatedAt = now
+            });
+        }
         await db.SaveChangesAsync(cancellationToken);
 
-        var farmerSummary = new FarmerSummaryDto(
-            farmer.Id,
-            farmer.FullName,
-            farmer.BusinessProfile?.BusinessName,
-            farmer.BusinessProfile?.Region);
+        await fraudService.EvaluateProductPriceAsync(db, product, cancellationToken);
 
+        var farmerSummary = ProductMappings.ToFarmerSummary(farmer, now);
         var dto = ProductMappings.ToDto(product, farmerSummary);
         return TypedResults.Created($"/api/products/{product.Id}", dto);
     }

@@ -2,6 +2,8 @@ using System.Security.Claims;
 using AgroMarket.Api.Common;
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
+using AgroMarket.Api.Features.AntiFraud;
+using AgroMarket.Api.Features.Products;
 using AgroMarket.Api.Infrastructure.Notifications;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
@@ -18,12 +20,13 @@ public static class FarmerRespond
         ClaimsPrincipal principal,
         AppDbContext db,
         ITelegramNotifier telegramNotifier,
+        IFraudDetectionService fraudService,
         CancellationToken cancellationToken)
     {
         var userId = principal.GetUserId();
         var isAdmin = principal.GetUserRole() == UserRole.Admin;
 
-        return await RespondToOrderAsync(id, userId, isAdmin, request.Accept, db, cancellationToken, telegramNotifier);
+        return await RespondToOrderAsync(id, userId, isAdmin, request.Accept, db, cancellationToken, telegramNotifier, fraudService);
     }
 
     public static async Task<Results<Ok<OrderDto>, ProblemHttpResult>> RespondToOrderAsync(
@@ -33,7 +36,8 @@ public static class FarmerRespond
         bool accept,
         AppDbContext db,
         CancellationToken cancellationToken,
-        ITelegramNotifier? telegramNotifier = null)
+        ITelegramNotifier? telegramNotifier = null,
+        IFraudDetectionService? fraudService = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
@@ -93,8 +97,15 @@ public static class FarmerRespond
             {
                 if (products.TryGetValue(item.ProductId, out var product))
                 {
-                    product.AvailableStockKg = decimal.Round(product.AvailableStockKg + item.EstimatedWeightKg, 2);
-                    product.UpdatedAt = now;
+                    StockControlService.ApplyStockChange(
+                        db,
+                        product,
+                        product.AvailableStockKg + item.EstimatedWeightKg,
+                        StockMovementType.OrderRejectRestore,
+                        orderId: order.Id,
+                        actorUserId: actorUserId,
+                        reason: $"Restored after farmer rejected order #{order.Id.ToString()[..8]}",
+                        now: now);
                 }
             }
 
@@ -128,6 +139,11 @@ public static class FarmerRespond
                 farmerName,
                 summary,
                 cancellationToken);
+        }
+
+        if (!accept && fraudService is not null)
+        {
+            await fraudService.EvaluateFarmerRejectionAsync(db, order.FarmerId, order.Id, cancellationToken);
         }
 
         return TypedResults.Ok(OrderMappings.ToOrderDto(order));

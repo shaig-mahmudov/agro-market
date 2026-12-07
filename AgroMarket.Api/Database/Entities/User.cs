@@ -8,6 +8,10 @@ public sealed class User
     public UserRole Role { get; set; }
     public long? TelegramChatId { get; set; }
     public bool IsVerified { get; set; }
+    public bool IsSuspended { get; set; }
+    public string? SuspendedReason { get; set; }
+    public DateTimeOffset? SuspendedAt { get; set; }
+    public int TrustScore { get; set; } = 100;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public BusinessProfile? BusinessProfile { get; set; }

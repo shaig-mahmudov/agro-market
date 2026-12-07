@@ -8,6 +8,7 @@ public sealed class OtpChallenge
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? ConsumedAt { get; set; }
     public int AttemptCount { get; set; }
+    public string? RequestIpAddress { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public bool IsActive => ConsumedAt is null && ExpiresAt > DateTimeOffset.UtcNow;

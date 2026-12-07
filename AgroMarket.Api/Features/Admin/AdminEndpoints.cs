@@ -27,6 +27,43 @@ public static class AdminEndpoints
             .WithName("AdminMarkOrderPayment")
             .WithSummary("Reconcile COD, Bank Transfer, or Weekly Invoice payment settlement");
 
+        group.MapPatch("/farmers/{id:guid}/highlight", AdminTrustAndHighlight.HandleHighlightFarmer)
+            .WithValidation<AdminTrustAndHighlight.HighlightFarmerRequest>()
+            .WithName("AdminHighlightFarmer")
+            .WithSummary("Highlight or unhighlight a verified farmer with badge, priority, and optional expiry");
+
+        group.MapPatch("/products/{id:guid}/highlight", AdminTrustAndHighlight.HandleHighlightProduct)
+            .WithValidation<AdminTrustAndHighlight.HighlightProductRequest>()
+            .WithName("AdminHighlightProduct")
+            .WithSummary("Highlight or unhighlight a produce listing");
+
+        group.MapPatch("/users/{id:guid}/suspend", AdminTrustAndHighlight.HandleSuspendUser)
+            .WithValidation<AdminTrustAndHighlight.SuspendUserRequest>()
+            .WithName("AdminSuspendUser")
+            .WithSummary("Suspend or unsuspend a user account and revoke active refresh tokens");
+
+        group.MapGet("/fraud-alerts", AdminTrustAndHighlight.HandleListFraudAlerts)
+            .WithName("AdminListFraudAlerts")
+            .WithSummary("List anti-fraud alerts filtered by status, severity, or category");
+
+        group.MapPatch("/fraud-alerts/{id:guid}", AdminTrustAndHighlight.HandleResolveFraudAlert)
+            .WithValidation<AdminTrustAndHighlight.ResolveFraudAlertRequest>()
+            .WithName("AdminResolveFraudAlert")
+            .WithSummary("Update fraud alert status and record resolution notes");
+
+        group.MapGet("/ratings", AdminTrustAndHighlight.HandleListReviewsForModeration)
+            .WithName("AdminListRatings")
+            .WithSummary("List buyer reviews for anti-fraud moderation");
+
+        group.MapPatch("/ratings/{id:guid}/moderation", AdminTrustAndHighlight.HandleModerateReview)
+            .WithValidation<AdminTrustAndHighlight.ModerateReviewRequest>()
+            .WithName("AdminModerateRating")
+            .WithSummary("Publish or hide a flagged buyer review and recalculate farmer rating aggregates");
+
+        group.MapGet("/audit-logs", AdminTrustAndHighlight.HandleListAuditLogs)
+            .WithName("AdminListAuditLogs")
+            .WithSummary("List security and admin action audit logs");
+
         group.MapPost("/seed", async (
             AppDbContext db,
             IOptions<AuthBootstrapOptions> bootstrapOptions,

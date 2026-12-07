@@ -14,6 +14,14 @@ public sealed class Product
     public string[] ImageUrls { get; set; } = [];
     public bool IsActive { get; set; } = true;
     public bool IsDeleted { get; set; }
+    public decimal? LowStockThresholdKg { get; set; }
+    public bool AutoPauseWhenOutOfStock { get; set; } = true;
+    public bool IsAutoPaused { get; set; }
+    public DateTimeOffset? LastLowStockAlertAt { get; set; }
+    public decimal? DailyAutoRestockKg { get; set; }
+    public DateOnly? LastAutoRestockDate { get; set; }
+    public bool IsHighlighted { get; set; }
+    public int HighlightPriority { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     /// <summary>

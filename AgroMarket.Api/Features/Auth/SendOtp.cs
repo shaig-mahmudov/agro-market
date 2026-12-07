@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using AgroMarket.Api.Common;
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
+using AgroMarket.Api.Features.AntiFraud;
 using AgroMarket.Api.Infrastructure.Auth;
 using AgroMarket.Api.Infrastructure.Notifications;
 using FluentValidation;
@@ -33,8 +34,10 @@ public static class SendOtp
 
     public static async Task<Results<Ok<Response>, ProblemHttpResult>> Handle(
         Request request,
+        HttpContext httpContext,
         AppDbContext db,
         IOtpSender otpSender,
+        IFraudDetectionService fraudService,
         IOptions<OtpOptions> otpOptions,
         IOptions<AuthBootstrapOptions> bootstrapOptions,
         IHostEnvironment environment,
@@ -44,6 +47,7 @@ public static class SendOtp
         var bootstrap = bootstrapOptions.Value;
         var normalizedPhone = PhoneNumberNormalizer.Normalize(request.PhoneNumber);
         var now = DateTimeOffset.UtcNow;
+        var ipAddress = httpContext.Connection.RemoteIpAddress?.ToString();
 
         // Invalidate any prior active OTPs for this phone so only the latest code is usable.
         await db.OtpChallenges
@@ -64,11 +68,14 @@ public static class SendOtp
             PhoneNumber = normalizedPhone,
             CodeHash = SecretHasher.Sha256Hex($"{normalizedPhone}:{code}"),
             ExpiresAt = expiresAt,
+            RequestIpAddress = ipAddress,
             CreatedAt = now
         };
 
         db.OtpChallenges.Add(challenge);
         await db.SaveChangesAsync(cancellationToken);
+
+        await fraudService.EvaluateOtpSendAsync(db, normalizedPhone, ipAddress, cancellationToken);
 
         if (!isBootstrapDemo || otpSender is ConsoleOtpSender)
         {

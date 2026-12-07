@@ -2,6 +2,7 @@ using System.Security.Claims;
 using AgroMarket.Api.Common;
 using AgroMarket.Api.Database;
 using AgroMarket.Api.Database.Entities;
+using AgroMarket.Api.Features.AntiFraud;
 using FluentValidation;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
@@ -21,7 +22,12 @@ public static class UpdateProduct
         string[]? ImageUrls = null,
         bool? IsActive = null,
         IReadOnlyList<PriceTierInput>? PriceTiers = null,
-        uint? RowVersion = null);
+        uint? RowVersion = null,
+        decimal? LowStockThresholdKg = null,
+        bool? ClearLowStockThreshold = null,
+        bool? AutoPauseWhenOutOfStock = null,
+        decimal? DailyAutoRestockKg = null,
+        bool? ClearDailyAutoRestock = null);
 
     public sealed class Validator : AbstractValidator<Request>
     {
@@ -33,6 +39,8 @@ public static class UpdateProduct
             RuleFor(x => x.AvailableStockKg).GreaterThanOrEqualTo(0).When(x => x.AvailableStockKg.HasValue);
             RuleFor(x => x.MinOrderKg).GreaterThan(0).When(x => x.MinOrderKg.HasValue);
             RuleFor(x => x.BasePricePerKg).GreaterThan(0).When(x => x.BasePricePerKg.HasValue);
+            RuleFor(x => x.LowStockThresholdKg).GreaterThanOrEqualTo(0).When(x => x.LowStockThresholdKg.HasValue);
+            RuleFor(x => x.DailyAutoRestockKg).GreaterThan(0).When(x => x.DailyAutoRestockKg.HasValue);
 
             RuleFor(x => x.ImageUrls)
                 .Must(urls => urls is null || urls.Length <= 8)
@@ -55,6 +63,7 @@ public static class UpdateProduct
         Request request,
         ClaimsPrincipal principal,
         AppDbContext db,
+        IFraudDetectionService fraudService,
         CancellationToken cancellationToken)
     {
         var userId = principal.GetUserId();
@@ -90,10 +99,11 @@ public static class UpdateProduct
                 statusCode: StatusCodes.Status409Conflict);
         }
 
+        var now = DateTimeOffset.UtcNow;
+
         if (request.Category is not null) product.Category = request.Category.Trim();
         if (request.Title is not null) product.Title = request.Title.Trim();
         if (request.Description is not null) product.Description = request.Description.Trim();
-        if (request.AvailableStockKg.HasValue) product.AvailableStockKg = decimal.Round(request.AvailableStockKg.Value, 2);
         if (request.MinOrderKg.HasValue) product.MinOrderKg = decimal.Round(request.MinOrderKg.Value, 2);
         if (request.BasePricePerKg.HasValue) product.BasePricePerKg = decimal.Round(request.BasePricePerKg.Value, 2);
         if (request.Metadata is not null) product.Metadata = ProductMappings.ToEntity(request.Metadata);
@@ -104,7 +114,40 @@ public static class UpdateProduct
                 .Select(u => u.Trim())
                 .ToArray();
         }
-        if (request.IsActive.HasValue) product.IsActive = request.IsActive.Value;
+        if (request.ClearLowStockThreshold == true) product.LowStockThresholdKg = null;
+        else if (request.LowStockThresholdKg.HasValue) product.LowStockThresholdKg = decimal.Round(request.LowStockThresholdKg.Value, 2);
+
+        if (request.AutoPauseWhenOutOfStock.HasValue) product.AutoPauseWhenOutOfStock = request.AutoPauseWhenOutOfStock.Value;
+
+        if (request.ClearDailyAutoRestock == true) product.DailyAutoRestockKg = null;
+        else if (request.DailyAutoRestockKg.HasValue) product.DailyAutoRestockKg = decimal.Round(request.DailyAutoRestockKg.Value, 2);
+
+        if (request.IsActive.HasValue)
+        {
+            product.IsActive = request.IsActive.Value;
+            if (!request.IsActive.Value)
+            {
+                // Manual pause clears IsAutoPaused so auto-reactivate doesn't override farmer intent.
+                product.IsAutoPaused = false;
+            }
+            else
+            {
+                product.IsAutoPaused = false;
+            }
+        }
+
+        if (request.AvailableStockKg.HasValue)
+        {
+            StockControlService.ApplyStockChange(
+                db,
+                product,
+                request.AvailableStockKg.Value,
+                StockMovementType.ManualAdjustment,
+                orderId: null,
+                actorUserId: userId,
+                reason: "Farmer manual stock update.",
+                now: now);
+        }
 
         if (request.PriceTiers is not null)
         {
@@ -122,7 +165,7 @@ public static class UpdateProduct
             }
         }
 
-        product.UpdatedAt = DateTimeOffset.UtcNow;
+        product.UpdatedAt = now;
 
         try
         {
@@ -136,11 +179,12 @@ public static class UpdateProduct
                 statusCode: StatusCodes.Status409Conflict);
         }
 
-        var farmerSummary = new FarmerSummaryDto(
-            product.Farmer.Id,
-            product.Farmer.FullName,
-            product.Farmer.BusinessProfile?.BusinessName,
-            product.Farmer.BusinessProfile?.Region);
+        if (request.BasePricePerKg.HasValue)
+        {
+            await fraudService.EvaluateProductPriceAsync(db, product, cancellationToken);
+        }
+
+        var farmerSummary = ProductMappings.ToFarmerSummary(product.Farmer, now);
 
         return TypedResults.Ok(ProductMappings.ToDto(product, farmerSummary));
     }

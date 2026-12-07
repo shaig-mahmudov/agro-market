@@ -49,6 +49,16 @@ public static class RefreshAuthToken
                 statusCode: StatusCodes.Status401Unauthorized);
         }
 
+        if (existing.User.IsSuspended)
+        {
+            existing.RevokedAt = now;
+            await db.SaveChangesAsync(cancellationToken);
+            return TypedResults.Problem(
+                title: "Account suspended",
+                detail: "Your account is currently suspended.",
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
         existing.RevokedAt = now;
         var pair = tokenService.IssueTokenPair(existing.User);
 
