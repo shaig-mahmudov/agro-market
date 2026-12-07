@@ -154,4 +154,34 @@ public sealed class TrustAndDiscoveryUnitTests
         Assert.Contains("IsHighlighted", productSql);
         Assert.Contains("IsSuspended", productSql);
     }
+
+    [Fact]
+    public void AddingNewPriceTierViaDbSet_MarksEntityAsAddedNotModified()
+    {
+        using var db = CreateDesignDb();
+        var existingProduct = new Product
+        {
+            Id = Guid.NewGuid(),
+            FarmerId = Guid.NewGuid(),
+            Category = "Tomatoes",
+            Title = "Existing",
+            AvailableStockKg = 100m,
+            MinOrderKg = 10m,
+            BasePricePerKg = 1.0m
+        };
+        db.Attach(existingProduct);
+
+        var newTier = new PriceTier
+        {
+            Id = Guid.NewGuid(),
+            ProductId = existingProduct.Id,
+            MinQuantityKg = 50m,
+            PricePerKg = 0.8m
+        };
+        db.PriceTiers.Add(newTier);
+        existingProduct.PriceTiers.Add(newTier);
+
+        db.ChangeTracker.DetectChanges();
+        Assert.Equal(EntityState.Added, db.Entry(newTier).State);
+    }
 }

@@ -308,12 +308,24 @@ public static class DatabaseSeeder
             .Include(p => p.PriceTiers)
             .Where(p => sampleIds.Contains(p.Id))
             .ToDictionaryAsync(p => p.Id, cancellationToken);
+        var allExistingTierIds = await db.PriceTiers
+            .AsNoTracking()
+            .Select(t => t.Id)
+            .ToHashSetAsync(cancellationToken);
 
         var productsUpdated = false;
         foreach (var product in sampleProducts)
         {
             if (!existingSampleProducts.TryGetValue(product.Id, out var existing))
             {
+                foreach (var tier in product.PriceTiers)
+                {
+                    if (allExistingTierIds.Contains(tier.Id))
+                    {
+                        tier.Id = Guid.NewGuid();
+                    }
+                    allExistingTierIds.Add(tier.Id);
+                }
                 db.Products.Add(product);
                 productsCreated++;
             }
@@ -329,8 +341,6 @@ public static class DatabaseSeeder
                 var incomingByQty = product.PriceTiers.ToDictionary(
                     t => decimal.Round(t.MinQuantityKg, 2),
                     t => t);
-
-                var trackedTierIds = existing.PriceTiers.Select(t => t.Id).ToHashSet();
 
                 var tiersToRemove = existing.PriceTiers
                     .Where(t => !incomingByQty.ContainsKey(decimal.Round(t.MinQuantityKg, 2)))
@@ -352,18 +362,20 @@ public static class DatabaseSeeder
                     }
                     else
                     {
-                        var newId = trackedTierIds.Contains(desiredTier.Id)
+                        var newId = allExistingTierIds.Contains(desiredTier.Id)
                             ? Guid.NewGuid()
                             : desiredTier.Id;
-                        trackedTierIds.Add(newId);
+                        allExistingTierIds.Add(newId);
 
-                        existing.PriceTiers.Add(new PriceTier
+                        var newTier = new PriceTier
                         {
                             Id = newId,
                             ProductId = existing.Id,
                             MinQuantityKg = minQty,
                             PricePerKg = desiredTier.PricePerKg
-                        });
+                        };
+                        db.PriceTiers.Add(newTier);
+                        existing.PriceTiers.Add(newTier);
                     }
                 }
 

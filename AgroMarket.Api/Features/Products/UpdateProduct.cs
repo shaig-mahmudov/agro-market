@@ -175,13 +175,15 @@ public static class UpdateProduct
                 }
                 else
                 {
-                    product.PriceTiers.Add(new PriceTier
+                    var newTier = new PriceTier
                     {
                         Id = Guid.NewGuid(),
                         ProductId = product.Id,
                         MinQuantityKg = minQty,
                         PricePerKg = pricePerKg
-                    });
+                    };
+                    db.PriceTiers.Add(newTier);
+                    product.PriceTiers.Add(newTier);
                 }
             }
         }
