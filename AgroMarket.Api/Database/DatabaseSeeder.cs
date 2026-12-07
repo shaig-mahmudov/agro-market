@@ -329,7 +329,10 @@ public static class DatabaseSeeder
                 db.Products.Add(product);
                 productsCreated++;
             }
-            else if (existing.BasePricePerKg != product.BasePricePerKg || existing.MinOrderKg != product.MinOrderKg)
+            else if (existing.BasePricePerKg != product.BasePricePerKg
+                     || existing.MinOrderKg != product.MinOrderKg
+                     || existing.Category != product.Category
+                     || (existing.Description != null && existing.Description.Contains("Meyveli", StringComparison.OrdinalIgnoreCase)))
             {
                 existing.Category = product.Category;
                 existing.Title = product.Title;
@@ -984,7 +987,7 @@ public static class DatabaseSeeder
             FarmerId = farmerZiraId,
             Category = "Cucumbers",
             Title = "Zira Crispy Baby Cucumbers",
-            Description = "Direct farm-gate price before Meyveli wholesale markup. Crunchy, thin-skinned Melita greenhouse cucumbers picked same morning.",
+            Description = "Direct farm-gate price before wholesale bazaar markup. Crunchy, thin-skinned Melita greenhouse cucumbers picked same morning.",
             AvailableStockKg = 500.00m,
             MinOrderKg = 15.00m,
             // 0.60 AZN/kg ($0.35/kg) farm-gate price

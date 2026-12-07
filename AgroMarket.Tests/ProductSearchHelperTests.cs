@@ -244,6 +244,92 @@ public sealed class ProductSearchHelperTests
             .ToQueryString();
 
         Assert.Contains("ILIKE", sql, StringComparison.OrdinalIgnoreCase);
+
+        var farmerSearch = ProductSearchHelper.BuildFarmerSearchPredicate("ccmber");
+        var farmerRegion = ProductSearchHelper.BuildFarmerRegionPredicate("lenkrn");
+        Assert.NotNull(farmerSearch);
+        Assert.NotNull(farmerRegion);
+
+        var farmerSql = db.Users
+            .AsNoTracking()
+            .Where(farmerSearch!)
+            .Where(farmerRegion!)
+            .ToQueryString();
+
+        Assert.Contains("ILIKE", farmerSql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("fruit")]
+    [InlineData("fruits")]
+    [InlineData("meyvə")]
+    [InlineData("meyveler")]
+    public void FruitSearch_DoesNotMatchCucumbers_EvenWhenDescriptionMentionsMeyveli(string query)
+    {
+        var results = SimulateSearch(query);
+        Assert.NotEmpty(results);
+        Assert.DoesNotContain(results, r => r.Id == DatabaseSeeder.ProductBabyCucumberId);
+        Assert.All(results, r => Assert.Equal("Fruits", r.Category));
+    }
+
+    [Theory]
+    [InlineData("ptato", "potato")]
+    [InlineData("ccmber", "cucumber")]
+    [InlineData("cucmber", "cucumber")]
+    [InlineData("tomto", "tomato")]
+    [InlineData("pamidor", "tomato")]
+    [InlineData("pomdr", "tomato")]
+    [InlineData("xyar", "cucumber")]
+    [InlineData("xiyr", "cucumber")]
+    [InlineData("krtfo", "potato")]
+    [InlineData("kartf", "potato")]
+    [InlineData("sogn", "onion")]
+    [InlineData("goyrt", "greens")]
+    [InlineData("badmcan", "eggplant")]
+    [InlineData("egplnt", "eggplant")]
+    [InlineData("narngi", "mandarin")]
+    [InlineData("lmon", "lemon")]
+    [InlineData("almaa", "apple")]
+    [InlineData("pomegrante", "pomegranate")]
+    public void TypoTolerantSearch_MatchesMostProbableProduce_InEnglishAndAzerbaijani(string typoQuery, string canonicalQuery)
+    {
+        var typoIds = SimulateSearch(typoQuery).Select(p => p.Id).OrderBy(x => x).ToList();
+        var canonicalIds = SimulateSearch(canonicalQuery).Select(p => p.Id).OrderBy(x => x).ToList();
+
+        Assert.NotEmpty(typoIds);
+        Assert.Equal(canonicalIds, typoIds);
+    }
+
+    [Theory]
+    [InlineData("lenkrn", "Lankaran")]
+    [InlineData("qubaa", "Guba")]
+    [InlineData("abshrn", "Absheron")]
+    public void TypoTolerantRegion_MatchesExpectedRegion(string typoRegion, string canonicalRegion)
+    {
+        var typoIds = SimulateRegion(typoRegion).Select(p => p.Id).OrderBy(x => x).ToList();
+        var canonicalIds = SimulateRegion(canonicalRegion).Select(p => p.Id).OrderBy(x => x).ToList();
+
+        Assert.NotEmpty(typoIds);
+        Assert.Equal(canonicalIds, typoIds);
+    }
+
+    [Fact]
+    public void FuzzyRecordScore_MatchesCustomTypos_AndRejectsUnrelatedGibberish()
+    {
+        var hit = ProductSearchHelper.ComputeFuzzyRecordScore(
+            "honeycrsp",
+            "Guba Honeycrisp Orchard Apples",
+            "Fruits",
+            "Guba Highland Orchards");
+
+        var miss = ProductSearchHelper.ComputeFuzzyRecordScore(
+            "zzzzzz",
+            "Guba Honeycrisp Orchard Apples",
+            "Fruits",
+            "Guba Highland Orchards");
+
+        Assert.True(hit >= 0.70, $"Expected fuzzy score >= 0.70, got {hit}");
+        Assert.Equal(0, miss);
     }
 
     private static List<SampleItem> SimulateSearch(string search)

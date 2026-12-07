@@ -27,38 +27,26 @@ public static class ListFarmers
         var (normalizedPage, normalizedSize) = PaginationDefaults.Normalize(page, pageSize);
         var now = DateTimeOffset.UtcNow;
 
-        var query = db.Users
+        var baseQuery = db.Users
             .AsNoTracking()
             .Where(u => u.Role == UserRole.Farmer && u.IsVerified && !u.IsSuspended);
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var regionPredicate = ProductSearchHelper.BuildFarmerRegionPredicate(region);
+        if (regionPredicate is not null)
         {
-            var term = $"%{search.Trim()}%";
-            query = query.Where(u =>
-                EF.Functions.ILike(u.FullName, term) ||
-                (u.BusinessProfile != null && (
-                    EF.Functions.ILike(u.BusinessProfile.BusinessName, term) ||
-                    EF.Functions.ILike(u.BusinessProfile.Region, term))) ||
-                u.Products.Any(p => !p.IsDeleted && p.IsActive &&
-                    (EF.Functions.ILike(p.Title, term) || EF.Functions.ILike(p.Category, term))));
-        }
-
-        if (!string.IsNullOrWhiteSpace(region))
-        {
-            var regionTerm = $"%{region.Trim()}%";
-            query = query.Where(u => u.BusinessProfile != null && EF.Functions.ILike(u.BusinessProfile.Region, regionTerm));
+            baseQuery = baseQuery.Where(regionPredicate);
         }
 
         var resolvedCategory = ProductSearchHelper.ResolveCategoryFilter(category);
         if (!string.IsNullOrWhiteSpace(resolvedCategory))
         {
-            query = query.Where(u => u.Products.Any(p =>
+            baseQuery = baseQuery.Where(u => u.Products.Any(p =>
                 !p.IsDeleted && p.IsActive && EF.Functions.ILike(p.Category, resolvedCategory)));
         }
 
         if (minRating.HasValue)
         {
-            query = query.Where(u =>
+            baseQuery = baseQuery.Where(u =>
                 u.BusinessProfile != null &&
                 u.BusinessProfile.ReviewCount > 0 &&
                 u.BusinessProfile.AverageRating >= minRating.Value);
@@ -66,19 +54,19 @@ public static class ListFarmers
 
         if (maxDeliveryHours.HasValue)
         {
-            query = query.Where(u =>
+            baseQuery = baseQuery.Where(u =>
                 u.BusinessProfile != null &&
                 (u.BusinessProfile.ApproxDeliveryHoursMax ?? u.BusinessProfile.ApproxDeliveryHoursMin ?? 24) <= maxDeliveryHours.Value);
         }
 
         if (isOrganic == true)
         {
-            query = query.Where(u => u.Products.Any(p => !p.IsDeleted && p.IsActive && p.Metadata.IsOrganic));
+            baseQuery = baseQuery.Where(u => u.Products.Any(p => !p.IsDeleted && p.IsActive && p.Metadata.IsOrganic));
         }
 
         if (highlightedOnly == true)
         {
-            query = query.Where(u =>
+            baseQuery = baseQuery.Where(u =>
                 u.BusinessProfile != null &&
                 u.BusinessProfile.IsHighlighted &&
                 (u.BusinessProfile.HighlightedUntil == null || u.BusinessProfile.HighlightedUntil > now));
@@ -87,13 +75,62 @@ public static class ListFarmers
         if (fulfillmentType.HasValue)
         {
             var name = fulfillmentType.Value.ToString();
-            query = query.Where(u =>
+            baseQuery = baseQuery.Where(u =>
                 u.BusinessProfile == null ||
                 u.BusinessProfile.SupportedFulfillmentTypes.Length == 0 ||
                 u.BusinessProfile.SupportedFulfillmentTypes.Contains(name));
         }
 
+        var query = baseQuery;
+        var farmerSearchPredicate = ProductSearchHelper.BuildFarmerSearchPredicate(search);
+        if (farmerSearchPredicate is not null)
+        {
+            query = query.Where(farmerSearchPredicate);
+        }
+
         var totalCount = await query.CountAsync(cancellationToken);
+
+        // Fuzzy fallback for farmers directory when strict ILIKE finds 0 results
+        if (totalCount == 0 && !string.IsNullOrWhiteSpace(search))
+        {
+            var candidates = await baseQuery
+                .Take(200)
+                .Include(u => u.BusinessProfile)
+                .Include(u => u.Products.Where(p => !p.IsDeleted && p.IsActive))
+                .ToListAsync(cancellationToken);
+
+            var scored = candidates
+                .Select(f =>
+                {
+                    var fields = new List<string?>
+                    {
+                        f.FullName,
+                        f.BusinessProfile?.BusinessName,
+                        f.BusinessProfile?.Region
+                    };
+                    foreach (var p in f.Products)
+                    {
+                        fields.Add(p.Title);
+                        fields.Add(p.Category);
+                    }
+                    return new
+                    {
+                        Farmer = f,
+                        Score = ProductSearchHelper.ComputeFuzzyRecordScore(search, fields.ToArray())
+                    };
+                })
+                .Where(x => x.Score >= 0.60)
+                .OrderByDescending(x => x.Score)
+                .ToList();
+
+            var fuzzyPage = scored
+                .Skip((normalizedPage - 1) * normalizedSize)
+                .Take(normalizedSize)
+                .Select(x => ToDirectoryItem(x.Farmer, now))
+                .ToList();
+
+            return TypedResults.Ok(PagedResult<FarmerDirectoryItemDto>.Create(fuzzyPage, normalizedPage, normalizedSize, scored.Count));
+        }
 
         IOrderedQueryable<User> ordered = (sortBy?.Trim().ToLowerInvariant()) switch
         {

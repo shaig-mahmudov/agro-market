@@ -8,7 +8,7 @@ namespace AgroMarket.Api.Features.Products;
 
 public static class ProductSearchHelper
 {
-    private sealed record SearchTerm(string Text, bool WordStartOnly = false);
+    private sealed record SearchTerm(string Text, bool WordStartOnly = false, bool ExactWordOnly = false);
 
     private sealed record SynonymGroup(
         IReadOnlyList<string> LookupKeys,
@@ -52,7 +52,7 @@ public static class ProductSearchHelper
             [T("green"), T("yaşıl"), T("yasil")]),
         Group(
             ["fruit", "fruits", "meyve", "meyveler"],
-            [T("fruit"), T("fruits"), T("meyvə"), T("meyve"), T("meyvələr"), T("meyveler")]),
+            [T("fruit"), T("fruits"), T("meyvə", exactWordOnly: true), T("meyve", exactWordOnly: true), T("meyvələr"), T("meyveler")]),
         Group(
             ["vegetable", "vegetables", "terevez", "terevezler"],
             [T("vegetable"), T("vegetables"), T("tərəvəz"), T("terevez"), T("tərəvəzlər"), T("terevezler")]),
@@ -360,7 +360,8 @@ public static class ProductSearchHelper
         ["soganlar"] = "Onions",
     };
 
-    private static SearchTerm T(string text, bool wordStartOnly = false) => new(text, wordStartOnly);
+    private static SearchTerm T(string text, bool wordStartOnly = false, bool exactWordOnly = false)
+        => new(text, wordStartOnly, exactWordOnly);
 
     private static SynonymGroup Group(string[] lookupKeys, SearchTerm[] searchTerms) =>
         new(lookupKeys, searchTerms);
@@ -471,7 +472,7 @@ public static class ProductSearchHelper
     }
 
     public static Expression<Func<Product, bool>>? BuildSearchPredicate(string? search)
-        => CombineTokenPredicates(search, pattern => p =>
+        => CombineTokenPredicates<Product>(search, pattern => p =>
             EF.Functions.ILike(p.Title, pattern) ||
             EF.Functions.ILike(p.Category, pattern) ||
             (p.Description != null && EF.Functions.ILike(p.Description, pattern)) ||
@@ -480,22 +481,37 @@ public static class ProductSearchHelper
               EF.Functions.ILike(p.Farmer.BusinessProfile.Region, pattern))));
 
     public static Expression<Func<Product, bool>>? BuildRegionPredicate(string? region)
-        => CombineTokenPredicates(region, pattern => p =>
+        => CombineTokenPredicates<Product>(region, pattern => p =>
             p.Farmer.BusinessProfile != null &&
             (EF.Functions.ILike(p.Farmer.BusinessProfile.Region, pattern) ||
              EF.Functions.ILike(p.Farmer.BusinessProfile.Address, pattern)));
 
-    private static Expression<Func<Product, bool>>? CombineTokenPredicates(
+    public static Expression<Func<User, bool>>? BuildFarmerRegionPredicate(string? region)
+        => CombineTokenPredicates<User>(region, pattern => u =>
+            u.BusinessProfile != null &&
+            (EF.Functions.ILike(u.BusinessProfile.Region, pattern) ||
+             EF.Functions.ILike(u.BusinessProfile.Address, pattern)));
+
+    public static Expression<Func<User, bool>>? BuildFarmerSearchPredicate(string? search)
+        => CombineTokenPredicates<User>(search, pattern => u =>
+            EF.Functions.ILike(u.FullName, pattern) ||
+            (u.BusinessProfile != null && (
+                EF.Functions.ILike(u.BusinessProfile.BusinessName, pattern) ||
+                EF.Functions.ILike(u.BusinessProfile.Region, pattern))) ||
+            u.Products.Any(p => !p.IsDeleted && p.IsActive &&
+                (EF.Functions.ILike(p.Title, pattern) || EF.Functions.ILike(p.Category, pattern))));
+
+    private static Expression<Func<TEntity, bool>>? CombineTokenPredicates<TEntity>(
         string? rawInput,
-        Func<string, Expression<Func<Product, bool>>> termPredicateFactory)
+        Func<string, Expression<Func<TEntity, bool>>> termPredicateFactory)
     {
         var tokenPatternGroups = ExpandSearchQueryPatterns(rawInput);
         if (tokenPatternGroups.Count == 0) return null;
 
-        Expression<Func<Product, bool>>? combined = null;
+        Expression<Func<TEntity, bool>>? combined = null;
         foreach (var patterns in tokenPatternGroups)
         {
-            Expression<Func<Product, bool>>? tokenPredicate = null;
+            Expression<Func<TEntity, bool>>? tokenPredicate = null;
             foreach (var pattern in patterns)
             {
                 var termPredicate = termPredicateFactory(pattern);
@@ -535,10 +551,10 @@ public static class ProductSearchHelper
             return [$"%{rawToken.Trim()}%"];
         }
 
-        // If the user typed a short word-boundary-only Azerbaijani term (e.g. "nar", "bal", "tut"),
-        // do not emit a raw "%nar%" substring pattern that would match unrelated English words like "culinary".
+        // If the user typed a short word-boundary-only or exact-word-only term (e.g. "nar", "bal", "meyve"),
+        // do not emit a raw "%term%" substring pattern that would match unrelated words like "culinary" or "Meyveli".
         var isWordBoundaryOnlyToken = matchedGroups.Any(g =>
-            g.SearchTerms.Any(st => st.WordStartOnly && Normalize(st.Text) == norm));
+            g.SearchTerms.Any(st => (st.WordStartOnly || st.ExactWordOnly) && Normalize(st.Text) == norm));
 
         return BuildPatternsFromGroups(
             matchedGroups,
@@ -586,7 +602,204 @@ public static class ProductSearchHelper
             }
         }
 
+        // Typo-tolerant fuzzy vocabulary match (handles missing/extra/swapped/wrong letters in EN & AZ)
+        if (matched.Count == 0 && norm.Length >= 3)
+        {
+            var candidates = GetStemCandidates(norm).ToList();
+            double bestScore = 0;
+            var scoredGroups = new List<(SynonymGroup Group, double Score)>();
+
+            foreach (var (key, groups) in LookupIndex)
+            {
+                if (key.Contains(' ')) continue;
+
+                double keyBest = 0;
+                foreach (var cand in candidates)
+                {
+                    var s = ComputeFuzzyTokenScore(cand, key);
+                    if (s > keyBest) keyBest = s;
+                }
+
+                if (keyBest > 0)
+                {
+                    if (keyBest > bestScore) bestScore = keyBest;
+                    foreach (var g in groups)
+                    {
+                        scoredGroups.Add((g, keyBest));
+                    }
+                }
+            }
+
+            if (bestScore > 0)
+            {
+                var threshold = Math.Max(0.60, bestScore - 0.05);
+                foreach (var item in scoredGroups
+                    .Where(x => x.Score >= threshold)
+                    .OrderByDescending(x => x.Score))
+                {
+                    if (!matched.Contains(item.Group))
+                    {
+                        matched.Add(item.Group);
+                        if (matched.Count >= 2) break;
+                    }
+                }
+            }
+        }
+
         return matched;
+    }
+
+    public static int DamerauLevenshteinDistance(string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.Ordinal)) return 0;
+        if (a.Length == 0) return b.Length;
+        if (b.Length == 0) return a.Length;
+
+        var d = new int[a.Length + 1, b.Length + 1];
+        for (var i = 0; i <= a.Length; i++) d[i, 0] = i;
+        for (var j = 0; j <= b.Length; j++) d[0, j] = j;
+
+        for (var i = 1; i <= a.Length; i++)
+        {
+            for (var j = 1; j <= b.Length; j++)
+            {
+                var cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                var min = Math.Min(
+                    Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1),
+                    d[i - 1, j - 1] + cost);
+
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
+                {
+                    min = Math.Min(min, d[i - 2, j - 2] + 1);
+                }
+
+                d[i, j] = min;
+            }
+        }
+
+        return d[a.Length, b.Length];
+    }
+
+    public static bool IsOrderedSubsequence(string shorter, string longer)
+    {
+        if (shorter.Length == 0 || shorter.Length > longer.Length) return false;
+        var si = 0;
+        for (var li = 0; li < longer.Length && si < shorter.Length; li++)
+        {
+            if (shorter[si] == longer[li]) si++;
+        }
+        return si == shorter.Length;
+    }
+
+    /// <summary>
+    /// Computes a similarity score in [0, 1] between a normalized query token and a normalized target word,
+    /// returning 0 when the two tokens are not a credible typo match.
+    /// </summary>
+    public static double ComputeFuzzyTokenScore(string queryNorm, string targetNorm)
+    {
+        if (string.IsNullOrEmpty(queryNorm) || string.IsNullOrEmpty(targetNorm)) return 0;
+        if (queryNorm == targetNorm) return 1.0;
+
+        var qLen = queryNorm.Length;
+        var tLen = targetNorm.Length;
+        if (qLen < 3 || tLen < 3) return 0;
+
+        var maxLen = Math.Max(qLen, tLen);
+        var minLen = Math.Min(qLen, tLen);
+        if (maxLen - minLen > 4) return 0;
+
+        var sameFirst = queryNorm[0] == targetNorm[0];
+        var dist = DamerauLevenshteinDistance(queryNorm, targetNorm);
+        var isSubseq = qLen < tLen && IsOrderedSubsequence(queryNorm, targetNorm);
+
+        var maxAllowedDist = qLen switch
+        {
+            3 => sameFirst ? 1 : 0,
+            4 => sameFirst ? 1 : (tLen <= 5 ? 1 : 0),
+            5 or 6 => sameFirst ? 2 : 1,
+            _ => sameFirst ? (isSubseq ? 3 : 2) : 2
+        };
+
+        if (dist > maxAllowedDist) return 0;
+
+        // Avoid short words accidentally matching much longer unrelated words
+        if (qLen <= 4 && tLen > qLen + 2) return 0;
+        if (!sameFirst && dist >= 2 && maxLen <= 6) return 0;
+
+        var similarity = 1.0 - (double)dist / maxLen;
+        if (sameFirst) similarity += 0.06;
+        if (isSubseq) similarity += 0.08;
+        if (queryNorm[^1] == targetNorm[^1]) similarity += 0.03;
+
+        return similarity >= 0.60 ? Math.Min(0.99, similarity) : 0;
+    }
+
+    /// <summary>
+    /// Scores how well a free-text search query matches a product's or farmer's searchable fields using
+    /// exact, synonym, and fuzzy token matching. Used as a fallback when strict SQL ILIKE finds 0 matches.
+    /// </summary>
+    public static double ComputeFuzzyRecordScore(string? search, params string?[] fields)
+    {
+        if (string.IsNullOrWhiteSpace(search)) return 0;
+        var queryTokens = Tokenize(search).Select(Normalize).Where(t => t.Length >= 2).ToList();
+        if (queryTokens.Count == 0) return 0;
+
+        var fieldWords = new List<string>();
+        foreach (var field in fields)
+        {
+            if (string.IsNullOrWhiteSpace(field)) continue;
+            foreach (var w in Tokenize(field))
+            {
+                var nw = Normalize(w);
+                if (nw.Length >= 2) fieldWords.Add(nw);
+            }
+        }
+        if (fieldWords.Count == 0) return 0;
+
+        double totalScore = 0;
+        foreach (var qToken in queryTokens)
+        {
+            // Expand token via synonym/fuzzy vocabulary too
+            var expandedTargets = new HashSet<string>(StringComparer.Ordinal) { qToken };
+            foreach (var g in FindMatchingGroups(qToken))
+            {
+                foreach (var st in g.SearchTerms)
+                {
+                    var n = Normalize(st.Text);
+                    if (!string.IsNullOrEmpty(n)) expandedTargets.Add(n);
+                }
+            }
+
+            double tokenBest = 0;
+            foreach (var word in fieldWords)
+            {
+                foreach (var target in expandedTargets)
+                {
+                    if (word == target)
+                    {
+                        tokenBest = 1.0;
+                        break;
+                    }
+                    if (target.Length >= 4 && word.StartsWith(target, StringComparison.Ordinal))
+                    {
+                        tokenBest = Math.Max(tokenBest, 0.92);
+                        continue;
+                    }
+                    var fuzzy = ComputeFuzzyTokenScore(target, word);
+                    if (fuzzy > tokenBest) tokenBest = fuzzy;
+                }
+                if (tokenBest >= 1.0) break;
+            }
+
+            if (tokenBest < 0.60)
+            {
+                return 0;
+            }
+
+            totalScore += tokenBest;
+        }
+
+        return totalScore / queryTokens.Count;
     }
 
     private static IEnumerable<string> GetStemCandidates(string norm)
@@ -660,7 +873,17 @@ public static class ProductSearchHelper
         {
             foreach (var term in group.SearchTerms)
             {
-                if (term.WordStartOnly)
+                if (term.ExactWordOnly)
+                {
+                    AddPattern(term.Text);
+                    AddPattern($"{term.Text} %");
+                    AddPattern($"% {term.Text}");
+                    AddPattern($"% {term.Text} %");
+                    AddPattern($"% {term.Text},%");
+                    AddPattern($"% {term.Text}.%");
+                    AddPattern($"%({term.Text})%");
+                }
+                else if (term.WordStartOnly)
                 {
                     AddPattern($"{term.Text}%");
                     AddPattern($"% {term.Text}%");
@@ -678,22 +901,22 @@ public static class ProductSearchHelper
         return patterns;
     }
 
-    private static Expression<Func<Product, bool>> OrElse(
-        Expression<Func<Product, bool>> left,
-        Expression<Func<Product, bool>> right)
+    private static Expression<Func<TEntity, bool>> OrElse<TEntity>(
+        Expression<Func<TEntity, bool>> left,
+        Expression<Func<TEntity, bool>> right)
     {
         var param = left.Parameters[0];
         var replacedRight = new ReplaceParameterVisitor(right.Parameters[0], param).Visit(right.Body);
-        return Expression.Lambda<Func<Product, bool>>(Expression.OrElse(left.Body, replacedRight), param);
+        return Expression.Lambda<Func<TEntity, bool>>(Expression.OrElse(left.Body, replacedRight), param);
     }
 
-    private static Expression<Func<Product, bool>> AndAlso(
-        Expression<Func<Product, bool>> left,
-        Expression<Func<Product, bool>> right)
+    private static Expression<Func<TEntity, bool>> AndAlso<TEntity>(
+        Expression<Func<TEntity, bool>> left,
+        Expression<Func<TEntity, bool>> right)
     {
         var param = left.Parameters[0];
         var replacedRight = new ReplaceParameterVisitor(right.Parameters[0], param).Visit(right.Body);
-        return Expression.Lambda<Func<Product, bool>>(Expression.AndAlso(left.Body, replacedRight), param);
+        return Expression.Lambda<Func<TEntity, bool>>(Expression.AndAlso(left.Body, replacedRight), param);
     }
 
     private sealed class ReplaceParameterVisitor(ParameterExpression source, ParameterExpression target)

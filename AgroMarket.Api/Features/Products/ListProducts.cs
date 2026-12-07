@@ -34,7 +34,7 @@ public static class ListProducts
         var (normalizedPage, normalizedSize) = PaginationDefaults.Normalize(page, pageSize);
         var now = DateTimeOffset.UtcNow;
 
-        var query = db.Products
+        var baseQuery = db.Products
             .AsNoTracking()
             .ActiveCatalog()
             .Where(p => p.Farmer.IsVerified && !p.Farmer.IsSuspended);
@@ -42,44 +42,38 @@ public static class ListProducts
         var resolvedCategory = ProductSearchHelper.ResolveCategoryFilter(category);
         if (!string.IsNullOrWhiteSpace(resolvedCategory))
         {
-            query = query.Where(p => EF.Functions.ILike(p.Category, resolvedCategory));
+            baseQuery = baseQuery.Where(p => EF.Functions.ILike(p.Category, resolvedCategory));
         }
 
         var regionPredicate = ProductSearchHelper.BuildRegionPredicate(region);
         if (regionPredicate is not null)
         {
-            query = query.Where(regionPredicate);
-        }
-
-        var searchPredicate = ProductSearchHelper.BuildSearchPredicate(search);
-        if (searchPredicate is not null)
-        {
-            query = query.Where(searchPredicate);
+            baseQuery = baseQuery.Where(regionPredicate);
         }
 
         if (farmerId.HasValue)
         {
-            query = query.Where(p => p.FarmerId == farmerId.Value);
+            baseQuery = baseQuery.Where(p => p.FarmerId == farmerId.Value);
         }
 
         if (isOrganic.HasValue)
         {
-            query = query.Where(p => p.Metadata.IsOrganic == isOrganic.Value);
+            baseQuery = baseQuery.Where(p => p.Metadata.IsOrganic == isOrganic.Value);
         }
 
         if (minStockKg.HasValue)
         {
-            query = query.Where(p => p.AvailableStockKg >= minStockKg.Value);
+            baseQuery = baseQuery.Where(p => p.AvailableStockKg >= minStockKg.Value);
         }
 
         if (inStockOnly == true)
         {
-            query = query.Where(p => p.AvailableStockKg >= p.MinOrderKg);
+            baseQuery = baseQuery.Where(p => p.AvailableStockKg >= p.MinOrderKg);
         }
 
         if (minRating.HasValue)
         {
-            query = query.Where(p =>
+            baseQuery = baseQuery.Where(p =>
                 p.Farmer.BusinessProfile != null &&
                 p.Farmer.BusinessProfile.ReviewCount > 0 &&
                 p.Farmer.BusinessProfile.AverageRating >= minRating.Value);
@@ -87,35 +81,35 @@ public static class ListProducts
 
         if (maxDeliveryHours.HasValue)
         {
-            query = query.Where(p =>
+            baseQuery = baseQuery.Where(p =>
                 p.Farmer.BusinessProfile != null &&
                 (p.Farmer.BusinessProfile.ApproxDeliveryHoursMax ?? p.Farmer.BusinessProfile.ApproxDeliveryHoursMin ?? 24) <= maxDeliveryHours.Value);
         }
 
         if (minPrice.HasValue)
         {
-            query = query.Where(p => p.BasePricePerKg >= minPrice.Value);
+            baseQuery = baseQuery.Where(p => p.BasePricePerKg >= minPrice.Value);
         }
 
         if (maxPrice.HasValue)
         {
-            query = query.Where(p => p.BasePricePerKg <= maxPrice.Value);
+            baseQuery = baseQuery.Where(p => p.BasePricePerKg <= maxPrice.Value);
         }
 
         if (maxMinOrderKg.HasValue)
         {
-            query = query.Where(p => p.MinOrderKg <= maxMinOrderKg.Value);
+            baseQuery = baseQuery.Where(p => p.MinOrderKg <= maxMinOrderKg.Value);
         }
 
         if (!string.IsNullOrWhiteSpace(grade))
         {
             var gradeTerm = $"%{grade.Trim()}%";
-            query = query.Where(p => p.Metadata.Grade != null && EF.Functions.ILike(p.Metadata.Grade, gradeTerm));
+            baseQuery = baseQuery.Where(p => p.Metadata.Grade != null && EF.Functions.ILike(p.Metadata.Grade, gradeTerm));
         }
 
         if (highlightedOnly == true)
         {
-            query = query.Where(p =>
+            baseQuery = baseQuery.Where(p =>
                 p.IsHighlighted ||
                 (p.Farmer.BusinessProfile != null &&
                  p.Farmer.BusinessProfile.IsHighlighted &&
@@ -125,13 +119,60 @@ public static class ListProducts
         if (fulfillmentType.HasValue)
         {
             var fulfillmentName = fulfillmentType.Value.ToString();
-            query = query.Where(p =>
+            baseQuery = baseQuery.Where(p =>
                 p.Farmer.BusinessProfile == null ||
                 p.Farmer.BusinessProfile.SupportedFulfillmentTypes.Length == 0 ||
                 p.Farmer.BusinessProfile.SupportedFulfillmentTypes.Contains(fulfillmentName));
         }
 
+        var query = baseQuery;
+        var searchPredicate = ProductSearchHelper.BuildSearchPredicate(search);
+        if (searchPredicate is not null)
+        {
+            query = query.Where(searchPredicate);
+        }
+
         var totalCount = await query.CountAsync(cancellationToken);
+
+        // Live catalog fuzzy fallback when strict SQL ILIKE + synonym vocabulary found 0 matches
+        // (e.g., typos on custom farmer-created product titles, varieties, or business names).
+        if (totalCount == 0 && !string.IsNullOrWhiteSpace(search))
+        {
+            var candidates = await baseQuery
+                .OrderByDescending(p => p.UpdatedAt)
+                .Take(250)
+                .Include(p => p.PriceTiers)
+                .Include(p => p.Farmer)
+                    .ThenInclude(f => f.BusinessProfile)
+                .ToListAsync(cancellationToken);
+
+            var scored = candidates
+                .Select(p => new
+                {
+                    Product = p,
+                    Score = ProductSearchHelper.ComputeFuzzyRecordScore(
+                        search,
+                        p.Title,
+                        p.Category,
+                        p.Metadata.Variety,
+                        p.Description,
+                        p.Farmer.BusinessProfile?.BusinessName,
+                        p.Farmer.BusinessProfile?.Region)
+                })
+                .Where(x => x.Score >= 0.60)
+                .OrderByDescending(x => x.Score)
+                .ThenByDescending(x => x.Product.UpdatedAt)
+                .ToList();
+
+            var fuzzyTotal = scored.Count;
+            var fuzzyPage = scored
+                .Skip((normalizedPage - 1) * normalizedSize)
+                .Take(normalizedSize)
+                .Select(x => ProductMappings.ToDto(x.Product, ProductMappings.ToFarmerSummary(x.Product.Farmer, now)))
+                .ToList();
+
+            return TypedResults.Ok(PagedResult<ProductDto>.Create(fuzzyPage, normalizedPage, normalizedSize, fuzzyTotal));
+        }
 
         IOrderedQueryable<Product> orderedQuery = (sortBy?.Trim().ToLowerInvariant()) switch
         {
