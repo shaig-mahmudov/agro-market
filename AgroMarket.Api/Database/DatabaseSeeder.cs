@@ -326,17 +326,45 @@ public static class DatabaseSeeder
                 existing.BasePricePerKg = product.BasePricePerKg;
                 existing.Metadata = product.Metadata;
 
-                db.PriceTiers.RemoveRange(existing.PriceTiers);
-                existing.PriceTiers.Clear();
-                foreach (var tier in product.PriceTiers)
+                var incomingByQty = product.PriceTiers.ToDictionary(
+                    t => decimal.Round(t.MinQuantityKg, 2),
+                    t => t);
+
+                var trackedTierIds = existing.PriceTiers.Select(t => t.Id).ToHashSet();
+
+                var tiersToRemove = existing.PriceTiers
+                    .Where(t => !incomingByQty.ContainsKey(decimal.Round(t.MinQuantityKg, 2)))
+                    .ToList();
+                foreach (var oldTier in tiersToRemove)
                 {
-                    existing.PriceTiers.Add(new PriceTier
+                    db.PriceTiers.Remove(oldTier);
+                    existing.PriceTiers.Remove(oldTier);
+                }
+
+                var remainingByQty = existing.PriceTiers
+                    .ToDictionary(t => decimal.Round(t.MinQuantityKg, 2));
+
+                foreach (var (minQty, desiredTier) in incomingByQty)
+                {
+                    if (remainingByQty.TryGetValue(minQty, out var existingTier))
                     {
-                        Id = tier.Id,
-                        ProductId = existing.Id,
-                        MinQuantityKg = tier.MinQuantityKg,
-                        PricePerKg = tier.PricePerKg
-                    });
+                        existingTier.PricePerKg = desiredTier.PricePerKg;
+                    }
+                    else
+                    {
+                        var newId = trackedTierIds.Contains(desiredTier.Id)
+                            ? Guid.NewGuid()
+                            : desiredTier.Id;
+                        trackedTierIds.Add(newId);
+
+                        existing.PriceTiers.Add(new PriceTier
+                        {
+                            Id = newId,
+                            ProductId = existing.Id,
+                            MinQuantityKg = minQty,
+                            PricePerKg = desiredTier.PricePerKg
+                        });
+                    }
                 }
 
                 productsUpdated = true;

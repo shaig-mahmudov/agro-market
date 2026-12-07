@@ -151,17 +151,38 @@ public static class UpdateProduct
 
         if (request.PriceTiers is not null)
         {
-            db.PriceTiers.RemoveRange(product.PriceTiers);
-            product.PriceTiers.Clear();
-            foreach (var tier in request.PriceTiers)
+            var incomingByQty = request.PriceTiers.ToDictionary(
+                t => decimal.Round(t.MinQuantityKg, 2),
+                t => decimal.Round(t.PricePerKg, 2));
+
+            var toRemove = product.PriceTiers
+                .Where(existing => !incomingByQty.ContainsKey(decimal.Round(existing.MinQuantityKg, 2)))
+                .ToList();
+            foreach (var oldTier in toRemove)
             {
-                product.PriceTiers.Add(new PriceTier
+                db.PriceTiers.Remove(oldTier);
+                product.PriceTiers.Remove(oldTier);
+            }
+
+            var remainingByQty = product.PriceTiers
+                .ToDictionary(t => decimal.Round(t.MinQuantityKg, 2));
+
+            foreach (var (minQty, pricePerKg) in incomingByQty)
+            {
+                if (remainingByQty.TryGetValue(minQty, out var existingTier))
                 {
-                    Id = Guid.NewGuid(),
-                    ProductId = product.Id,
-                    MinQuantityKg = decimal.Round(tier.MinQuantityKg, 2),
-                    PricePerKg = decimal.Round(tier.PricePerKg, 2)
-                });
+                    existingTier.PricePerKg = pricePerKg;
+                }
+                else
+                {
+                    product.PriceTiers.Add(new PriceTier
+                    {
+                        Id = Guid.NewGuid(),
+                        ProductId = product.Id,
+                        MinQuantityKg = minQty,
+                        PricePerKg = pricePerKg
+                    });
+                }
             }
         }
 
