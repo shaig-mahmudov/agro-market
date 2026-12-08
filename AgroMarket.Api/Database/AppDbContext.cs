@@ -20,6 +20,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<FraudAlert> FraudAlerts => Set<FraudAlert>();
     public DbSet<SecurityAuditLog> SecurityAuditLogs => Set<SecurityAuditLog>();
+    public DbSet<BuyerRequest> BuyerRequests => Set<BuyerRequest>();
+    public DbSet<BuyerRequestOffer> BuyerRequestOffers => Set<BuyerRequestOffer>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -123,6 +123,143 @@ namespace AgroMarket.Api.Database.Migrations
                     b.ToTable("business_profiles", (string)null);
                 });
 
+            modelBuilder.Entity("AgroMarket.Api.Database.Entities.BuyerRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AcceptedOfferId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BuyerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BuyerType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("ContactPhone")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeliveryAddress")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<string>("FulfillmentType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<bool>("IsOrganicPreferred")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateOnly>("NeededByDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1500)
+                        .HasColumnType("character varying(1500)");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<decimal>("QuantityKg")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<string>("Region")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<decimal?>("TargetMaxPricePerKg")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BuyerId", "CreatedAt");
+
+                    b.HasIndex("BuyerType", "Status");
+
+                    b.HasIndex("Category", "Status");
+
+                    b.HasIndex("Status", "NeededByDate");
+
+                    b.ToTable("buyer_requests", (string)null);
+                });
+
+            modelBuilder.Entity("AgroMarket.Api.Database.Entities.BuyerRequestOffer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("AvailableQuantityKg")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<Guid>("BuyerRequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("FarmerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Message")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<decimal>("OfferedPricePerKg")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<DateOnly>("ProposedDeliveryDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BuyerRequestId", "FarmerId")
+                        .IsUnique();
+
+                    b.HasIndex("BuyerRequestId", "Status");
+
+                    b.HasIndex("FarmerId", "CreatedAt");
+
+                    b.ToTable("buyer_request_offers", (string)null);
+                });
+
             modelBuilder.Entity("AgroMarket.Api.Database.Entities.CheckoutGroup", b =>
                 {
                     b.Property<Guid>("Id")
@@ -891,6 +1028,36 @@ namespace AgroMarket.Api.Database.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("AgroMarket.Api.Database.Entities.BuyerRequest", b =>
+                {
+                    b.HasOne("AgroMarket.Api.Database.Entities.User", "Buyer")
+                        .WithMany()
+                        .HasForeignKey("BuyerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Buyer");
+                });
+
+            modelBuilder.Entity("AgroMarket.Api.Database.Entities.BuyerRequestOffer", b =>
+                {
+                    b.HasOne("AgroMarket.Api.Database.Entities.BuyerRequest", "BuyerRequest")
+                        .WithMany("Offers")
+                        .HasForeignKey("BuyerRequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AgroMarket.Api.Database.Entities.User", "Farmer")
+                        .WithMany()
+                        .HasForeignKey("FarmerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("BuyerRequest");
+
+                    b.Navigation("Farmer");
+                });
+
             modelBuilder.Entity("AgroMarket.Api.Database.Entities.CheckoutGroup", b =>
                 {
                     b.HasOne("AgroMarket.Api.Database.Entities.User", "Restaurant")
@@ -1098,6 +1265,11 @@ namespace AgroMarket.Api.Database.Migrations
                     b.Navigation("Order");
 
                     b.Navigation("Product");
+                });
+
+            modelBuilder.Entity("AgroMarket.Api.Database.Entities.BuyerRequest", b =>
+                {
+                    b.Navigation("Offers");
                 });
 
             modelBuilder.Entity("AgroMarket.Api.Database.Entities.CheckoutGroup", b =>

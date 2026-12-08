@@ -6,6 +6,7 @@ using AgroMarket.Api.Database.Entities;
 using AgroMarket.Api.Features.Admin;
 using AgroMarket.Api.Features.AntiFraud;
 using AgroMarket.Api.Features.Auth;
+using AgroMarket.Api.Features.BuyerRequests;
 using AgroMarket.Api.Features.Farmers;
 using AgroMarket.Api.Features.Logistics;
 using AgroMarket.Api.Features.Media;
@@ -218,6 +219,7 @@ api.MapMediaEndpoints();
 api.MapProductEndpoints();
 api.MapFarmerEndpoints();
 api.MapRatingEndpoints();
+api.MapBuyerRequestEndpoints();
 api.MapOrderEndpoints();
 api.MapLogisticsEndpoints();
 

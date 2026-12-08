@@ -501,6 +501,21 @@ public static class ProductSearchHelper
             u.Products.Any(p => !p.IsDeleted && p.IsActive &&
                 (EF.Functions.ILike(p.Title, pattern) || EF.Functions.ILike(p.Category, pattern))));
 
+    public static Expression<Func<BuyerRequest, bool>>? BuildBuyerRequestSearchPredicate(string? search)
+        => CombineTokenPredicates<BuyerRequest>(search, pattern => r =>
+            EF.Functions.ILike(r.ProductName, pattern) ||
+            EF.Functions.ILike(r.Category, pattern) ||
+            EF.Functions.ILike(r.Region, pattern) ||
+            (r.Notes != null && EF.Functions.ILike(r.Notes, pattern)) ||
+            EF.Functions.ILike(r.Buyer.FullName, pattern) ||
+            (r.Buyer.BusinessProfile != null &&
+             EF.Functions.ILike(r.Buyer.BusinessProfile.BusinessName, pattern)));
+
+    public static Expression<Func<BuyerRequest, bool>>? BuildBuyerRequestRegionPredicate(string? region)
+        => CombineTokenPredicates<BuyerRequest>(region, pattern => r =>
+            EF.Functions.ILike(r.Region, pattern) ||
+            (r.DeliveryAddress != null && EF.Functions.ILike(r.DeliveryAddress, pattern)));
+
     private static Expression<Func<TEntity, bool>>? CombineTokenPredicates<TEntity>(
         string? rawInput,
         Func<string, Expression<Func<TEntity, bool>>> termPredicateFactory)

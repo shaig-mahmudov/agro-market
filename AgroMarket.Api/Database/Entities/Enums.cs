@@ -101,3 +101,28 @@ public enum FraudAlertStatus
     Resolved = 2,
     Dismissed = 3
 }
+
+public enum BuyerType
+{
+    Restaurant = 0,
+    Market = 1,
+    Wholesaler = 2,
+    Individual = 3,
+    Other = 4
+}
+
+public enum BuyerRequestStatus
+{
+    Open = 0,
+    Fulfilled = 1,
+    Cancelled = 2,
+    Expired = 3
+}
+
+public enum BuyerRequestOfferStatus
+{
+    Pending = 0,
+    Accepted = 1,
+    Rejected = 2,
+    Withdrawn = 3
+}

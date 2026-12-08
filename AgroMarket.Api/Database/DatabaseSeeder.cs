@@ -192,6 +192,14 @@ public static class DatabaseSeeder
     private static readonly Guid OrderConfirmedReadyId = Guid.Parse("50000000-0000-0000-0000-000000000005");
     private static readonly Guid OrderPendingFarmerId = Guid.Parse("50000000-0000-0000-0000-000000000006");
 
+    // Deterministic BuyerRequest and Offer IDs
+    private static readonly Guid BuyerReqTomatoesId = Guid.Parse("80000000-0000-0000-0000-000000000001");
+    private static readonly Guid BuyerReqPotatoesId = Guid.Parse("80000000-0000-0000-0000-000000000002");
+    private static readonly Guid BuyerReqHerbsId = Guid.Parse("80000000-0000-0000-0000-000000000003");
+    private static readonly Guid BuyerReqApplesId = Guid.Parse("80000000-0000-0000-0000-000000000004");
+    private static readonly Guid BuyerReqMandarinsId = Guid.Parse("80000000-0000-0000-0000-000000000005");
+    private static readonly Guid BuyerReqOfferZiraId = Guid.Parse("81000000-0000-0000-0000-000000000001");
+
     public sealed record SeedResult(
         int UsersCreated,
         int ProfilesCreated,
@@ -817,6 +825,151 @@ public static class DatabaseSeeder
         {
             await db.SaveChangesAsync(cancellationToken);
             await Features.Ratings.RatingMappings.RecalculateFarmerAggregatesAsync(db, farmerZira.Id, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        // 5. Seed sample Buyer Requests (Demand Board) for restaurants, markets, wholesalers, and individuals
+        var restPortBaku = userByPhone["+994502222223"];
+        var existingBuyerReqIds = await db.BuyerRequests
+            .Select(r => r.Id)
+            .ToHashSetAsync(cancellationToken);
+
+        var buyerRequestsAdded = false;
+        var sampleRequests = new[]
+        {
+            new BuyerRequest
+            {
+                Id = BuyerReqTomatoesId,
+                BuyerId = restCaspian.Id,
+                BuyerType = BuyerType.Restaurant,
+                Category = "Tomatoes",
+                ProductName = "Zira Pink Beefsteak Tomatoes",
+                QuantityKg = 120.00m,
+                NeededByDate = today.AddDays(2),
+                Region = "Baku",
+                DeliveryAddress = "Nizami St 42, Sabail, Baku",
+                TargetMaxPricePerKg = 0.48m,
+                FulfillmentType = FulfillmentType.PlatformCourier,
+                IsOrganicPreferred = true,
+                ContactPhone = restCaspian.PhoneNumber,
+                Notes = "Need firm, ripe pink tomatoes in 15kg wooden crates for weekend grill menu.",
+                Status = BuyerRequestStatus.Open,
+                CreatedAt = now.AddHours(-5),
+                UpdatedAt = now.AddHours(-5)
+            },
+            new BuyerRequest
+            {
+                Id = BuyerReqPotatoesId,
+                BuyerId = restIcherisheher.Id,
+                BuyerType = BuyerType.Market,
+                Category = "Potatoes",
+                ProductName = "Khachmaz Agria Roasting Potatoes",
+                QuantityKg = 300.00m,
+                NeededByDate = today.AddDays(3),
+                Region = "Baku",
+                DeliveryAddress = "Boyuk Qala St 18, Icherisheher, Baku",
+                TargetMaxPricePerKg = 0.22m,
+                FulfillmentType = FulfillmentType.FarmerDelivery,
+                IsOrganicPreferred = false,
+                ContactPhone = restIcherisheher.PhoneNumber,
+                Notes = "Clean medium-to-large potatoes packed in 25kg mesh sacks for retail shelf.",
+                Status = BuyerRequestStatus.Open,
+                CreatedAt = now.AddHours(-4),
+                UpdatedAt = now.AddHours(-4)
+            },
+            new BuyerRequest
+            {
+                Id = BuyerReqHerbsId,
+                BuyerId = restIcherisheher.Id,
+                BuyerType = BuyerType.Restaurant,
+                Category = "Greens",
+                ProductName = "Absheron Fresh Culinary Herbs Bundle",
+                QuantityKg = 40.00m,
+                NeededByDate = today.AddDays(1),
+                Region = "Baku",
+                DeliveryAddress = "Boyuk Qala St 18, Icherisheher, Baku",
+                TargetMaxPricePerKg = 0.70m,
+                FulfillmentType = FulfillmentType.PlatformCourier,
+                IsOrganicPreferred = true,
+                ContactPhone = restIcherisheher.PhoneNumber,
+                Notes = "Urgent morning delivery before 08:30 — coriander, dill, purple basil, and tarragon.",
+                Status = BuyerRequestStatus.Open,
+                CreatedAt = now.AddHours(-2),
+                UpdatedAt = now.AddHours(-2)
+            },
+            new BuyerRequest
+            {
+                Id = BuyerReqApplesId,
+                BuyerId = restCaspian.Id,
+                BuyerType = BuyerType.Wholesaler,
+                Category = "Fruits",
+                ProductName = "Guba Golden Delicious Apples",
+                QuantityKg = 250.00m,
+                NeededByDate = today.AddDays(4),
+                Region = "Absheron",
+                DeliveryAddress = "Nizami St 42, Sabail, Baku",
+                TargetMaxPricePerKg = 0.35m,
+                FulfillmentType = FulfillmentType.FarmerDelivery,
+                IsOrganicPreferred = false,
+                ContactPhone = restCaspian.PhoneNumber,
+                Notes = "Grade A crisp orchard apples sorted in ventilated cartons for bulk distribution.",
+                Status = BuyerRequestStatus.Open,
+                CreatedAt = now.AddHours(-6),
+                UpdatedAt = now.AddHours(-6)
+            },
+            new BuyerRequest
+            {
+                Id = BuyerReqMandarinsId,
+                BuyerId = restPortBaku.Id,
+                BuyerType = BuyerType.Individual,
+                Category = "Fruits",
+                ProductName = "Lankaran Satsuma Mandarins",
+                QuantityKg = 25.00m,
+                NeededByDate = today.AddDays(5),
+                Region = "Baku",
+                DeliveryAddress = "Neftchilar Ave 151, Nasimi, Baku",
+                TargetMaxPricePerKg = 0.45m,
+                FulfillmentType = FulfillmentType.BuyerPickup,
+                IsOrganicPreferred = true,
+                ContactPhone = restPortBaku.PhoneNumber,
+                Notes = "Sweet seedless mandarins for a family gathering; happy to pick up locally.",
+                Status = BuyerRequestStatus.Open,
+                CreatedAt = now.AddHours(-1),
+                UpdatedAt = now.AddHours(-1)
+            }
+        };
+
+        foreach (var req in sampleRequests)
+        {
+            if (!existingBuyerReqIds.Contains(req.Id))
+            {
+                db.BuyerRequests.Add(req);
+                buyerRequestsAdded = true;
+            }
+        }
+
+        if (buyerRequestsAdded)
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        var hasSampleOffer = await db.BuyerRequestOffers
+            .AnyAsync(o => o.Id == BuyerReqOfferZiraId, cancellationToken);
+        if (!hasSampleOffer && await db.BuyerRequests.AnyAsync(r => r.Id == BuyerReqTomatoesId, cancellationToken))
+        {
+            db.BuyerRequestOffers.Add(new BuyerRequestOffer
+            {
+                Id = BuyerReqOfferZiraId,
+                BuyerRequestId = BuyerReqTomatoesId,
+                FarmerId = farmerZira.Id,
+                OfferedPricePerKg = 0.44m,
+                AvailableQuantityKg = 120.00m,
+                ProposedDeliveryDate = today.AddDays(2),
+                Message = "Fresh dawn-harvested Zira pink tomatoes ready in 15kg wooden crates.",
+                Status = BuyerRequestOfferStatus.Pending,
+                CreatedAt = now.AddHours(-1),
+                UpdatedAt = now.AddHours(-1)
+            });
             await db.SaveChangesAsync(cancellationToken);
         }
 
