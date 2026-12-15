@@ -34,7 +34,7 @@ public static class ProductEndpoints
             .WithSummary("Upload a produce photo (PNG/JPG/JPEG/WebP), convert to WebP, and store in PostgreSQL");
 
         group.MapPost("/", CreateProduct.Handle)
-            .RequireAuthorization(AuthorizationPolicies.VerifiedFarmer)
+            .RequireAuthorization(AuthorizationPolicies.VerifiedFarmerOrAdmin)
             .WithValidation<CreateProduct.Request>()
             .WithName("CreateProduct")
             .WithSummary("Create a new produce listing with volume price tiers and metadata");

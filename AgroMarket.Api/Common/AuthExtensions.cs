@@ -11,6 +11,7 @@ public static class AuthorizationPolicies
     public const string AdminOrDriver = "RequireAdminOrDriver";
     public const string VerifiedUser = "RequireVerifiedUser";
     public const string VerifiedFarmer = "RequireVerifiedFarmer";
+    public const string VerifiedFarmerOrAdmin = "RequireVerifiedFarmerOrAdmin";
     public const string VerifiedRestaurant = "RequireVerifiedRestaurant";
 }
 

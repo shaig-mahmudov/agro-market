@@ -39,6 +39,11 @@ public static class AuthEndpoints
             .WithName("VerifyOtp")
             .WithSummary("Verify OTP code and issue JWT access + refresh tokens");
 
+        group.MapPost("/demo-login", DemoLogin.Handle)
+            .WithValidation<DemoLogin.Request>()
+            .WithName("DemoLogin")
+            .WithSummary("1-click sign-in for pre-seeded bootstrap demo accounts when demo mode is enabled");
+
         group.MapPost("/refresh", RefreshAuthToken.HandleRefresh)
             .WithValidation<RefreshAuthToken.Request>()
             .WithName("RefreshToken")

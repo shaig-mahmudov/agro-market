@@ -17,6 +17,10 @@ public static class AdminEndpoints
             .WithName("AdminListUsers")
             .WithSummary("List marketplace users for onboarding review and verification");
 
+        group.MapGet("/overview", AdminDashboard.HandleGetOverview)
+            .WithName("AdminGetOverview")
+            .WithSummary("Platform KPI overview across users, catalog, orders, GMV, and trust alerts");
+
         group.MapPatch("/users/{id:guid}/verify", VerifyUser.HandleVerify)
             .WithValidation<VerifyUser.Request>()
             .WithName("AdminVerifyUser")

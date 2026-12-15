@@ -184,4 +184,13 @@ public sealed class TrustAndDiscoveryUnitTests
         db.ChangeTracker.DetectChanges();
         Assert.Equal(EntityState.Added, db.Entry(newTier).State);
     }
+
+    [Fact]
+    public void DemoLoginValidator_ValidatesE164PhoneNumbers()
+    {
+        var validator = new AgroMarket.Api.Features.Auth.DemoLogin.Validator();
+        Assert.True(validator.Validate(new AgroMarket.Api.Features.Auth.DemoLogin.Request("+994500000000")).IsValid);
+        Assert.False(validator.Validate(new AgroMarket.Api.Features.Auth.DemoLogin.Request("")).IsValid);
+        Assert.False(validator.Validate(new AgroMarket.Api.Features.Auth.DemoLogin.Request("123")).IsValid);
+    }
 }

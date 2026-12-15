@@ -184,6 +184,7 @@ public static class DatabaseSeeder
     private static readonly Guid CheckoutGroupCompletedId = Guid.Parse("40000000-0000-0000-0000-000000000001");
     private static readonly Guid CheckoutGroupInTransitId = Guid.Parse("40000000-0000-0000-0000-000000000002");
     private static readonly Guid CheckoutGroupUpcomingId = Guid.Parse("40000000-0000-0000-0000-000000000003");
+    private static readonly Guid CheckoutGroupFlaggedReviewId = Guid.Parse("40000000-0000-0000-0000-000000000004");
 
     private static readonly Guid OrderDeliveredPaidId = Guid.Parse("50000000-0000-0000-0000-000000000001");
     private static readonly Guid OrderDeliveredInvoiceId = Guid.Parse("50000000-0000-0000-0000-000000000002");
@@ -191,6 +192,7 @@ public static class DatabaseSeeder
     private static readonly Guid OrderPendingApprovalId = Guid.Parse("50000000-0000-0000-0000-000000000004");
     private static readonly Guid OrderConfirmedReadyId = Guid.Parse("50000000-0000-0000-0000-000000000005");
     private static readonly Guid OrderPendingFarmerId = Guid.Parse("50000000-0000-0000-0000-000000000006");
+    private static readonly Guid OrderDeliveredFlaggedReviewId = Guid.Parse("50000000-0000-0000-0000-000000000007");
 
     // Deterministic BuyerRequest and Offer IDs
     private static readonly Guid BuyerReqTomatoesId = Guid.Parse("80000000-0000-0000-0000-000000000001");
@@ -970,6 +972,179 @@ public static class DatabaseSeeder
                 CreatedAt = now.AddHours(-1),
                 UpdatedAt = now.AddHours(-1)
             });
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        // 6. Seed 4th completed CheckoutGroup for Flagged Review moderation demo (keeps OrderDeliveredInvoiceId unrated!)
+        if (!existingGroupIds.Contains(CheckoutGroupFlaggedReviewId))
+        {
+            var cg4CreatedAt = now.AddDays(-3);
+            var cg4 = new CheckoutGroup
+            {
+                Id = CheckoutGroupFlaggedReviewId,
+                RestaurantId = restIcherisheher.Id,
+                DeliveryAddress = "Boyuk Qala St 18, Icherisheher, Baku",
+                ScheduledDeliveryDate = today.AddDays(-2),
+                CutoffAt = cg4CreatedAt.AddHours(3),
+                TotalDeliveryFee = 10.00m,
+                CreatedAt = cg4CreatedAt,
+                Orders =
+                [
+                    new Order
+                    {
+                        Id = OrderDeliveredFlaggedReviewId,
+                        CheckoutGroupId = CheckoutGroupFlaggedReviewId,
+                        RestaurantId = restIcherisheher.Id,
+                        FarmerId = farmerGuba.Id,
+                        DeliveryRunId = RunCompletedId,
+                        FulfillmentType = FulfillmentType.PlatformCourier,
+                        Status = OrderStatus.Delivered,
+                        EstimatedTotalAmount = 32.00m,
+                        PlatformFeeAmount = 1.60m,
+                        DeliveryFeeAmount = 10.00m,
+                        FinalTotalAmount = 43.60m,
+                        PaymentMethod = PaymentMethod.BankTransfer,
+                        PaymentStatus = PaymentStatus.Paid,
+                        ExpiresAt = cg4CreatedAt.AddHours(3),
+                        ConfirmedAt = cg4CreatedAt.AddMinutes(20),
+                        DeliveredAt = now.AddDays(-2),
+                        CreatedAt = cg4CreatedAt,
+                        Items =
+                        [
+                            new OrderItem
+                            {
+                                Id = Guid.Parse("60000000-0000-0000-0000-000000000009"),
+                                OrderId = OrderDeliveredFlaggedReviewId,
+                                ProductId = ProductGubaGoldenAppleId,
+                                ProductTitleSnapshot = "Guba Golden Delicious Apples",
+                                UnitPriceApplied = 0.32m,
+                                EstimatedWeightKg = 100.00m,
+                                ActualDeliveredWeightKg = 100.00m,
+                                RejectedWeightKg = 0.00m
+                            }
+                        ]
+                    }
+                ]
+            };
+
+            db.CheckoutGroups.Add(cg4);
+            ordersCreated += 1;
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        var flaggedReviewId = Guid.Parse("70000000-0000-0000-0000-000000000002");
+        var hasFlaggedReview = await db.FarmerReviews.AnyAsync(r => r.Id == flaggedReviewId, cancellationToken);
+        if (!hasFlaggedReview && await db.Orders.AnyAsync(o => o.Id == OrderDeliveredFlaggedReviewId, cancellationToken))
+        {
+            db.FarmerReviews.Add(new FarmerReview
+            {
+                Id = flaggedReviewId,
+                OrderId = OrderDeliveredFlaggedReviewId,
+                FarmerId = farmerGuba.Id,
+                RestaurantId = restIcherisheher.Id,
+                QualityRating = 5,
+                AccuracyRating = 4,
+                PackagingRating = 4,
+                DeliveryRating = 5,
+                CommunicationRating = 5,
+                ValueRating = 5,
+                OverallRating = 4.67m,
+                Comment = "Crisp mountain apples packed neatly in wooden crates, zero bruising.",
+                ModerationStatus = ReviewModerationStatus.Flagged,
+                ModerationNote = "Auto-flagged for review burst verification — pending admin review.",
+                CreatedAt = now.AddDays(-1).AddHours(-6),
+                UpdatedAt = now.AddDays(-1).AddHours(-6)
+            });
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        // 7. Seed sample FraudAlerts & SecurityAuditLogs for Admin Trust & Safety showcase
+        var alertHighVarianceId = Guid.Parse("90000000-0000-0000-0000-000000000001");
+        var alertPriceAnomalyId = Guid.Parse("90000000-0000-0000-0000-000000000002");
+        var existingAlertIds = await db.FraudAlerts
+            .Where(a => a.Id == alertHighVarianceId || a.Id == alertPriceAnomalyId)
+            .Select(a => a.Id)
+            .ToHashSetAsync(cancellationToken);
+
+        var trustSeeded = false;
+        if (!existingAlertIds.Contains(alertHighVarianceId))
+        {
+            db.FraudAlerts.Add(new FraudAlert
+            {
+                Id = alertHighVarianceId,
+                RuleCode = "HIGH_VARIANCE_PATTERN",
+                Category = FraudAlertCategory.Delivery,
+                Severity = FraudAlertSeverity.High,
+                SubjectUserId = farmerGuba.Id,
+                RelatedOrderId = OrderPendingApprovalId,
+                Summary = "Delivery weight variance (+12.5% / 4 kg rejected) exceeded ±10% guardrail on Guba Golden Delicious Apples.",
+                MetadataJson = "{\"variancePct\": 12.5, \"rejectedKg\": 4.0}",
+                Status = FraudAlertStatus.Open,
+                CreatedAt = now.AddHours(-3)
+            });
+            trustSeeded = true;
+        }
+
+        if (!existingAlertIds.Contains(alertPriceAnomalyId))
+        {
+            db.FraudAlerts.Add(new FraudAlert
+            {
+                Id = alertPriceAnomalyId,
+                RuleCode = "PRICE_ANOMALY",
+                Category = FraudAlertCategory.Inventory,
+                Severity = FraudAlertSeverity.Medium,
+                SubjectUserId = farmerLankaran.Id,
+                RelatedProductId = ProductAstaraLemonId,
+                Summary = "Seasonal Meyer Lemon price sits near upper band for Lankaran-Astara category average; verify wholesale tier.",
+                MetadataJson = "{\"basePricePerKg\": 0.59, \"category\": \"Fruits\"}",
+                Status = FraudAlertStatus.Investigating,
+                CreatedAt = now.AddHours(-8)
+            });
+            trustSeeded = true;
+        }
+
+        var auditHighlightId = Guid.Parse("91000000-0000-0000-0000-000000000001");
+        var auditVerifyId = Guid.Parse("91000000-0000-0000-0000-000000000002");
+        var existingAuditIds = await db.SecurityAuditLogs
+            .Where(l => l.Id == auditHighlightId || l.Id == auditVerifyId)
+            .Select(l => l.Id)
+            .ToHashSetAsync(cancellationToken);
+
+        var platformAdmin = userByPhone.GetValueOrDefault("+994500000000");
+        if (!existingAuditIds.Contains(auditHighlightId))
+        {
+            db.SecurityAuditLogs.Add(new SecurityAuditLog
+            {
+                Id = auditHighlightId,
+                ActorUserId = platformAdmin?.Id,
+                Action = "FARMER_HIGHLIGHTED",
+                TargetType = "User",
+                TargetId = farmerZira.Id.ToString(),
+                IpAddress = "127.0.0.1",
+                DetailsJson = "{\"highlightBadge\": \"Featured Farm\", \"priority\": 100}",
+                CreatedAt = now.AddDays(-1)
+            });
+            trustSeeded = true;
+        }
+
+        if (!existingAuditIds.Contains(auditVerifyId))
+        {
+            db.SecurityAuditLogs.Add(new SecurityAuditLog
+            {
+                Id = auditVerifyId,
+                ActorUserId = platformAdmin?.Id,
+                Action = "USER_VERIFIED",
+                TargetType = "User",
+                TargetId = restCaspian.Id.ToString(),
+                IpAddress = "127.0.0.1",
+                DetailsJson = "{\"role\": \"Restaurant\", \"isVerified\": true}",
+                CreatedAt = now.AddDays(-2)
+            });
+            trustSeeded = true;
+        }
+
+        if (trustSeeded)
+        {
             await db.SaveChangesAsync(cancellationToken);
         }
 

@@ -227,12 +227,18 @@ public static class ListProducts
         CancellationToken cancellationToken = default)
     {
         var farmerId = principal.GetUserId();
+        var role = principal.GetUserRole();
         var (normalizedPage, normalizedSize) = PaginationDefaults.Normalize(page, pageSize);
+        var now = DateTimeOffset.UtcNow;
 
         var query = db.Products
             .AsNoTracking()
-            .NotDeleted()
-            .Where(p => p.FarmerId == farmerId);
+            .NotDeleted();
+
+        if (role != UserRole.Admin)
+        {
+            query = query.Where(p => p.FarmerId == farmerId);
+        }
 
         var totalCount = await query.CountAsync(cancellationToken);
 
@@ -241,10 +247,16 @@ public static class ListProducts
             .Skip((normalizedPage - 1) * normalizedSize)
             .Take(normalizedSize)
             .Include(p => p.PriceTiers)
+            .Include(p => p.Farmer)
+                .ThenInclude(f => f.BusinessProfile)
             .ToListAsync(cancellationToken);
 
         var items = entities
-            .Select(p => ProductMappings.ToDto(p, null))
+            .Select(p => ProductMappings.ToDto(
+                p,
+                role == UserRole.Admin && p.Farmer is not null
+                    ? ProductMappings.ToFarmerSummary(p.Farmer, now)
+                    : null))
             .ToList();
 
         return TypedResults.Ok(PagedResult<ProductDto>.Create(items, normalizedPage, normalizedSize, totalCount));

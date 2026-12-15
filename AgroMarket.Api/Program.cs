@@ -175,6 +175,9 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(AuthorizationPolicies.VerifiedFarmer, policy =>
         policy.RequireRole(nameof(UserRole.Farmer))
               .RequireClaim("is_verified", "true"))
+    .AddPolicy(AuthorizationPolicies.VerifiedFarmerOrAdmin, policy =>
+        policy.RequireRole(nameof(UserRole.Farmer), nameof(UserRole.Admin))
+              .RequireClaim("is_verified", "true"))
     .AddPolicy(AuthorizationPolicies.VerifiedRestaurant, policy =>
         policy.RequireRole(nameof(UserRole.Restaurant))
               .RequireClaim("is_verified", "true"));

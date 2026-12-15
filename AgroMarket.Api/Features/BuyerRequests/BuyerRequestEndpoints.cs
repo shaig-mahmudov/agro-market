@@ -60,6 +60,11 @@ public static class BuyerRequestEndpoints
             .WithName("WithdrawBuyerRequestOffer")
             .WithSummary("Withdraw a farmer's pending offer");
 
+        group.MapPost("/{id:guid}/convert-to-order", ConvertOfferToOrder.Handle)
+            .RequireAuthorization()
+            .WithName("ConvertBuyerRequestOfferToOrder")
+            .WithSummary("Convert an accepted buyer request offer into a confirmed marketplace order");
+
         return api;
     }
 }
