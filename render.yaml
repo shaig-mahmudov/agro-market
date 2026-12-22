@@ -1,10 +1,3 @@
-databases:
-  - name: agromarket-db
-    databaseName: agromarket
-    user: agromarket
-    plan: free
-    postgresMajorVersion: "17"
-
 services:
   - type: web
     name: agromarket-api
@@ -19,13 +12,7 @@ services:
       - key: ASPNETCORE_URLS
         value: http://+:8080
       - key: DATABASE_URL
-        fromDatabase:
-          name: agromarket-db
-          property: connectionString
-      - key: ConnectionStrings__DefaultConnection
-        fromDatabase:
-          name: agromarket-db
-          property: connectionString
+        sync: false
       - key: Jwt__Issuer
         value: AgroMarket.Api
       - key: Jwt__Audience
@@ -39,8 +26,10 @@ services:
       - key: Seed__AutoMigrateOnStartup
         value: "true"
       - key: Auth__EnableBootstrapDemoOtp
-        value: "true"
-      - key: Auth__BootstrapOtpCode
-        value: "123456"
+        value: "false"
+      - key: Otp__Provider
+        value: Telegram
+      - key: Telegram__GatewayApiToken
+        sync: false
       - key: Cors__AllowedOrigins
         value: https://ekinci.shaig.dev,https://shaig-mahmudov.github.io
