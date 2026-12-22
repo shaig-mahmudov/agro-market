@@ -85,14 +85,17 @@ The test suite spins up isolated per-fixture `agromarket_test_*` databases and v
 
 ## Production Deployment
 
-### Option A: Render (Backend + PostgreSQL 17)
-1. Push this repository to GitHub.
-2. In the Render Dashboard, click **New + → Blueprint** and select this repository.
-3. Render will automatically detect [`render.yaml`](./render.yaml) and provision:
-   - `agromarket-db` (PostgreSQL 17 free tier)
-   - `agromarket-api` (Docker Web Service)
-4. On startup, the API automatically applies EF Core migrations (`Seed__AutoMigrateOnStartup=true`) and seeds the bootstrap accounts.
-5. Set `Cors__AllowedOrigins` to your GitHub Pages URL (e.g. `https://<username>.github.io`).
+### Option A: Railway + Neon (free API + PostgreSQL)
+
+Railway's free plan does not require a credit card and includes a capped monthly usage allowance; deployments stop when the allowance is exhausted. Neon provides a separate free PostgreSQL database, so the data does not depend on a hosting trial's database expiration.
+
+1. Create a PostgreSQL project on [Neon](https://neon.tech/) and copy its connection string. Use the pooled connection string if available.
+2. Push this repository to GitHub, then in Railway create a project from the repository. Railway uses [`railway.json`](./railway.json) to build the API with its Dockerfile and check `/health`.
+3. In the API service's variables, set `DATABASE_URL` to the Neon connection string, `ASPNETCORE_URLS` to `http://+:8080`, and `Jwt__SigningKey` to a strong random secret of at least 32 characters. For OTP delivery, set `Telegram__GatewayApiToken`.
+4. In Railway's networking settings, expose target port `8080` and generate a public domain. Set `Cors__AllowedOrigins` to your frontend's exact origin(s).
+5. The API applies EF Core migrations and seeds sample marketplace data on startup. Demo OTP is disabled; Telegram Gateway credentials are required for users to receive OTPs.
+
+Neon Free includes 1 GB of storage per project and 100 compute-hours per month. Railway services may sleep or stop when free usage is exhausted. Back up any data you care about.
 
 ### Option B: VPS / Docker Compose + Caddy SSL + efbundle
 
